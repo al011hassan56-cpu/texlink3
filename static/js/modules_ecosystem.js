@@ -313,46 +313,87 @@ Object.assign(window.TexlinkModules, {
   },
 
   // ======================= 7. MASTER ADMIN HUB =======================
-  async viewAdminHub(el) {
-    const [ov, users, affOv, reports, settings, purchases] = await Promise.all([
+  async viewAdminHub(el, dateFrom = '', dateTo = '', excludeDemo = false) {
+    const qs = [];
+    if (dateFrom) qs.push(`date_from=${encodeURIComponent(dateFrom)}`);
+    if (dateTo) qs.push(`date_to=${encodeURIComponent(dateTo)}`);
+    if (excludeDemo) qs.push('exclude_demo=true');
+    const qStr = qs.length ? `?${qs.join('&')}` : '';
+
+    const [ov, bi, users, affOv, reports, purchases] = await Promise.all([
       TexlinkAPI.get('/api/admin/overview').catch(() => null),
+      TexlinkAPI.get(`/api/admin/bi/report${qStr}`).catch(() => null),
       TexlinkAPI.get('/api/admin/users').catch(() => []),
       TexlinkAPI.get('/api/affiliate/admin/overview').catch(() => ({ affiliates: [], commissions: [], payouts: [] })),
       TexlinkAPI.get('/api/community/admin/reports').catch(() => []),
-      TexlinkAPI.get('/api/admin/settings').catch(() => []),
       TexlinkAPI.get('/api/digital/purchases').catch(() => []),
     ]);
-    if (!ov) {
+    if (!ov || !bi) {
       el.innerHTML = `<div class="empty-state">صلاحية المدير مطلوبة</div>`;
       return;
     }
-    const fm = ov.financial_metrics;
-    const ct = ov.counts;
+    const m = bi.metrics;
+    const ap = bi.affiliate_performance;
+    const ca = bi.community_activity;
 
     el.innerHTML = `
-      <div style="background:var(--bg-subtle);border:1px solid var(--border-strong);padding:10px 14px;border-radius:8px;font-size:12px;margin-bottom:16px;">
-        <strong>حوكمة البيانات المالية:</strong> ${UI.esc(ov.data_integrity.notice)}
-        ${ov.data_integrity.demo_orgs ? `<span class="badge badge-warning" style="margin-right:8px;">بيانات تجريبية مسجلة: ${ov.data_integrity.demo_orgs}</span>` : ''}
+      <div class="panel" style="margin-bottom:16px;">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">ذكاء الأعمال والتقارير الإدارية (BI Dashboard)</div>
+            <div style="font-size:12px;color:var(--text-muted);">جميع الأرقام محسوبة مباشرة من قاعدة البيانات الفعلية — دون أي بيانات مصطنعة</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.exportBICsv('orders')">CSV الطلبات</button>
+            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.exportBICsv('financing')">CSV التمويل</button>
+            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.exportBICsv('commissions')">CSV العمولات</button>
+            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.exportBICsv('financial_records')">CSV المالية</button>
+            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.exportBICsv('users')">CSV المستخدمين</button>
+            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.exportBICsv('companies')">CSV الشركات</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px;">
+            <div><label class="label">من تاريخ</label><input id="bi-from" type="date" class="input" value="${UI.esc(dateFrom)}" /></div>
+            <div><label class="label">إلى تاريخ</label><input id="bi-to" type="date" class="input" value="${UI.esc(dateTo)}" /></div>
+            <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:8px;"><input id="bi-nodemo" type="checkbox" ${excludeDemo ? 'checked' : ''} /> استبعاد البيانات التجريبية</label>
+            <button class="btn btn-dark btn-sm" onclick="TexlinkModules.applyBIFilter()">تحديث التقرير</button>
+          </div>
+          <div style="background:var(--bg-subtle);border:1px solid var(--border-strong);padding:10px 14px;border-radius:8px;font-size:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;">
+            <div>• <strong>GMV ≠ Revenue</strong></div>
+            <div>• <strong>Revenue ≠ Profit</strong></div>
+            <div>• <strong>Projected profit ≠ Actual profit</strong></div>
+            <div>• <strong>Requested funding ≠ Funded capital</strong></div>
+          </div>
+        </div>
       </div>
 
       <!-- Strictly Separated Financial Metrics -->
       <div class="kpi-grid" style="margin-bottom:16px;">
-        <div class="kpi-card"><div class="kpi-label">إجمالي قيمة الطلبات (GMV)</div><div class="kpi-value">${UI.fmtMoney(fm.gmv)}</div></div>
-        <div class="kpi-card"><div class="kpi-label">الإيرادات الفعلية المسجلة (Revenue)</div><div class="kpi-value" style="color:var(--info);">${UI.fmtMoney(fm.revenue_actual)}</div><div style="font-size:11px;color:var(--text-muted);">المسجّل دفترياً: ${UI.fmtMoney(fm.revenue_booked)}</div></div>
-        <div class="kpi-card"><div class="kpi-label">العمولات (Commission)</div><div class="kpi-value" style="color:var(--gold-600);">${UI.fmtMoney(fm.commission_paid + fm.commission_eligible_approved)}</div><div style="font-size:11px;color:var(--text-muted);">معلق: ${UI.fmtMoney(fm.commission_pending_collection)}</div></div>
-        <div class="kpi-card"><div class="kpi-label">صافي الربح التقديري (Profit)</div><div class="kpi-value" style="color:var(--success);">${UI.fmtMoney(fm.profit_estimated)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">إجمالي قيمة الطلبات (GMV)</div><div class="kpi-value">${UI.fmtMoney(m.gmv)}</div><div style="font-size:11px;color:var(--text-muted);">المحصّل: ${UI.fmtMoney(m.collected_gmv)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">الإيرادات الفعلية للمنصة (Revenue)</div><div class="kpi-value" style="color:var(--info);">${UI.fmtMoney(m.actual_platform_revenue)}</div><div style="font-size:11px;color:var(--text-muted);">الدفتري: ${UI.fmtMoney(m.booked_platform_fees)} | الرقمية: ${UI.fmtMoney(m.digital_product_sales_revenue)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">تكاليف التشغيل (Operating Costs)</div><div class="kpi-value" style="color:var(--warning);">${UI.fmtMoney(m.operating_costs)}</div><div style="font-size:11px;color:var(--text-muted);">عمولات مدفوعة: ${UI.fmtMoney(m.commission_revenue)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">الربح المسجّل فعلياً (Recorded Profit)</div><div class="kpi-value" style="color:${m.recorded_profit >= 0 ? 'var(--success)' : 'var(--danger)'};">${UI.fmtMoney(m.recorded_profit)}</div><div style="font-size:11px;color:var(--text-muted);">التقديري (Projected): ${UI.fmtMoney(m.projected_profit)}</div></div>
+      </div>
+
+      <!-- Financing Metrics: Requested vs Funded -->
+      <div class="kpi-grid" style="margin-bottom:16px;">
+        <div class="kpi-card"><div class="kpi-label">طلبات التمويل / المطلوب (Requested)</div><div class="kpi-value">${m.financing_requests}</div><div style="font-size:11px;color:var(--text-muted);">${UI.fmtMoney(m.requested_funding_amount)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">الطلبات الممولة / رأس المال المموّل (Funded)</div><div class="kpi-value" style="color:var(--gold-600);">${m.funded_orders}</div><div style="font-size:11px;color:var(--text-muted);">${UI.fmtMoney(m.funded_capital)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">تسويات معلقة (Outstanding)</div><div class="kpi-value">${m.outstanding_settlements}</div><div style="font-size:11px;color:var(--text-muted);">تمت تسويتها: ${m.settled_financing_count}</div></div>
+        <div class="kpi-card"><div class="kpi-label">مبيعات المنتجات الرقمية</div><div class="kpi-value">${m.digital_product_sales_count}</div><div style="font-size:11px;color:var(--text-muted);">${UI.fmtMoney(m.digital_product_sales_revenue)}</div></div>
       </div>
 
       <!-- Operational Counts -->
       <div class="kpi-grid" style="margin-bottom:16px;">
-        <div class="kpi-card"><div class="kpi-label">المستخدمون</div><div class="kpi-value">${ct.users_total}</div></div>
-        <div class="kpi-card"><div class="kpi-label">الشركات (قيد المراجعة)</div><div class="kpi-value">${ct.companies_total} (${ct.companies_pending})</div></div>
-        <div class="kpi-card"><div class="kpi-label">المصانع / الموردون</div><div class="kpi-value">${ct.active_factories} / ${ct.active_suppliers}</div></div>
-        <div class="kpi-card"><div class="kpi-label">المنتجات / الطلبات</div><div class="kpi-value">${ct.products_total} / ${ct.orders_total}</div></div>
-        <div class="kpi-card"><div class="kpi-label">طلبات التمويل (معتمدة)</div><div class="kpi-value">${ct.financing_requests_total} (${ct.financing_approved_total})</div></div>
-        <div class="kpi-card"><div class="kpi-label">المسوقون / المنتجات الرقمية</div><div class="kpi-value">${ct.affiliates_total} / ${ct.digital_products_total}</div></div>
-        <div class="kpi-card"><div class="kpi-label">أعضاء ومنشورات المجتمع</div><div class="kpi-value">${ct.community_members} / ${ct.community_posts_total}</div></div>
-        <div class="kpi-card"><div class="kpi-label">بلاغات مفتوحة / نزاعات</div><div class="kpi-value" style="color:${(ct.open_reports + ct.open_disputes) ? 'var(--danger)' : 'inherit'};">${ct.open_reports} / ${ct.open_disputes}</div></div>
+        <div class="kpi-card"><div class="kpi-label">المستخدمون المسجلون</div><div class="kpi-value">${m.total_registered_users}</div></div>
+        <div class="kpi-card"><div class="kpi-label">الشركات النشطة</div><div class="kpi-value">${m.active_companies}</div></div>
+        <div class="kpi-card"><div class="kpi-label">المصانع الموثقة / الموردون</div><div class="kpi-value">${m.verified_factories} / ${m.active_suppliers}</div></div>
+        <div class="kpi-card"><div class="kpi-label">الطلبات (معلقة / مكتملة)</div><div class="kpi-value">${m.total_orders} (${m.pending_orders} / ${m.completed_orders})</div></div>
+        <div class="kpi-card"><div class="kpi-label">المسوقون (نقرات / إحالات)</div><div class="kpi-value">${ap.total_affiliates} (${ap.total_clicks} / ${ap.total_referrals})</div></div>
+        <div class="kpi-card"><div class="kpi-label">المجتمع (منشورات / تعليقات)</div><div class="kpi-value">${ca.published_posts} / ${ca.published_comments}</div></div>
+        <div class="kpi-card"><div class="kpi-label">ملفات الطلاب والخريجين</div><div class="kpi-value">${ca.student_graduate_profiles}</div></div>
+        <div class="kpi-card"><div class="kpi-label">بلاغات المجتمع المفتوحة</div><div class="kpi-value" style="color:${ca.open_reports ? 'var(--danger)' : 'inherit'};">${ca.open_reports}</div></div>
       </div>
 
       <!-- Users & Roles -->
@@ -489,6 +530,41 @@ Object.assign(window.TexlinkModules, {
     try {
       const res = await TexlinkAPI.post('/api/admin/backup', {});
       UI.toast(res.message);
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  applyBIFilter() {
+    const f = document.getElementById('bi-from')?.value || '';
+    const t = document.getElementById('bi-to')?.value || '';
+    const nd = !!document.getElementById('bi-nodemo')?.checked;
+    const box = document.getElementById('ws-content');
+    if (box) this.viewAdminHub(box, f, t, nd);
+  },
+
+  async exportBICsv(reportType) {
+    const f = document.getElementById('bi-from')?.value || '';
+    const t = document.getElementById('bi-to')?.value || '';
+    const qs = [`report_type=${encodeURIComponent(reportType)}`];
+    if (f) qs.push(`date_from=${encodeURIComponent(f)}`);
+    if (t) qs.push(`date_to=${encodeURIComponent(t)}`);
+    try {
+      const headers = {};
+      const tok = TexlinkAPI.getToken();
+      if (tok) headers['Authorization'] = `Bearer ${tok}`;
+      const res = await fetch(`/api/admin/bi/export?${qs.join('&')}`, { headers, credentials: 'same-origin' });
+      if (!res.ok) throw new Error('تعذّر تصدير التقرير');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `texlink_${reportType}_report.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      UI.toast(`تم تصدير تقرير ${reportType} بنجاح`);
     } catch (err) {
       UI.toast(err.message, true);
     }

@@ -561,6 +561,8 @@ def _safe_migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE financial_records ADD COLUMN net_result REAL NOT NULL DEFAULT 0")
     from app.db_schema_ext import apply_extended_migrations
     apply_extended_migrations(conn)
+    from app.migrations import run_migrations
+    run_migrations(conn)
 
 
 def init_db(db_path: str | None = None) -> None:

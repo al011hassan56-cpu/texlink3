@@ -12,7 +12,9 @@ Object.assign(window.TexlinkModules, {
             <div style="font-size:12px;color:var(--text-muted);">مصانع الملابس، الغزل والنسيج، الورش، تجار الجملة والتجزئة، الموردون، أصحاب البراندات ومقدمو الخدمات</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${App.user ? `<button class="btn btn-outline btn-sm" onclick="TexlinkModules.openRegisterCompanyModal()">+ تسجيل شركة جديدة</button>` : ''}
             ${App.user?.active_org ? `<button class="btn btn-outline btn-sm" onclick="TexlinkModules.viewCollabInquiries()">طلبات التعاون والاستفسارات</button>` : ''}
+            ${App.user?.active_org ? `<button class="btn btn-dark btn-sm" onclick="TexlinkModules.openAddServiceModal()">+ إضافة خدمة</button>` : ''}
             ${App.user?.active_org ? `<button class="btn btn-primary btn-sm" onclick="TexlinkModules.openEditMyProfileModal(${App.user.active_org.org_id})">تعديل ملف شركتي</button>` : ''}
           </div>
         </div>
@@ -310,8 +312,9 @@ Object.assign(window.TexlinkModules, {
             <div style="font-size:12px;color:var(--text-muted);">تصفح الخامات والمنتجات، إنشاء طلبات شراء تجارية موثقة، ومتابعة دورة الطلب من الإنشاء حتى التحصيل</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${App.user ? `<button class="btn btn-outline btn-sm" id="mp-cart-btn" onclick="TexlinkModules.openCartModal()">سلة المشتريات (0)</button>` : ''}
             ${App.user?.active_org ? `<button class="btn btn-dark btn-sm" onclick="TexlinkModules.openAddProductModal()">+ إضافة منتج</button>` : ''}
-            ${App.user?.active_org ? `<button class="btn btn-primary btn-sm" onclick="TexlinkModules.openCreateOrderModal()">+ إنشاء طلب شراء</button>` : ''}
+            ${App.user?.active_org ? `<button class="btn btn-primary btn-sm" onclick="TexlinkModules.openCreateOrderModal()">+ طلب شراء مباشر</button>` : ''}
           </div>
         </div>
         <div class="panel-body">
@@ -359,12 +362,14 @@ Object.assign(window.TexlinkModules, {
             <div style="font-size:12px;color:var(--text-muted);">MOQ: ${p.moq} ${UI.esc(p.unit)} • التسليم: ${p.lead_time_days} أيام</div>
             ${p.affiliate_enabled ? `<div style="margin-top:6px;"><span class="badge badge-gold">عمولة تسويق: ${(Number(p.affiliate_commission_rate || 0.03) * 100).toFixed(1)}%</span></div>` : ''}
           </div>
-          <div style="padding:10px 14px;border-top:1px solid var(--border);background:var(--bg-subtle);display:flex;gap:8px;">
+          <div style="padding:10px 14px;border-top:1px solid var(--border);background:var(--bg-subtle);display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.openProductDetail(${p.id})">التفاصيل</button>
+            ${App.user ? `<button class="btn btn-dark btn-sm" onclick="TexlinkModules.addToCart(${p.id}, ${p.moq})">+ للسلة</button>` : ''}
             <button class="btn btn-primary btn-sm" style="flex:1;" onclick='TexlinkModules.openCreateOrderModal(${JSON.stringify({ seller_org_id: p.org_id, catalog_item_id: p.id, item_name: p.name, sku: p.sku, unit: p.unit, unit_price: p.reference_price, moq: p.moq, category: p.category })})'>طلب شراء</button>
-            <button class="btn btn-outline btn-sm" onclick="TexlinkModules.openCompanyProfile(${p.org_id})">المورد</button>
           </div>
         </div>
       `).join('');
+      if (App.user) this.refreshCartBadge();
     } catch (err) {
       grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;color:var(--danger);">${UI.esc(err.message)}</div>`;
     }
@@ -453,6 +458,329 @@ Object.assign(window.TexlinkModules, {
       UI.toast(`${res.message} — ${res.order_number}`);
       UI.closeModal();
       Workspace.render('orders');
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  // --- Company Registration & Industrial Services ---
+  openRegisterCompanyModal() {
+    UI.openModal('تسجيل شركة أو مصنع جديد', `
+      <form onsubmit="TexlinkModules.submitNewCompany(event)">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+          <div><label class="label">الاسم التجاري *</label><input name="name" class="input" required /></div>
+          <div><label class="label">نوع النشاط *</label><select name="org_type" class="input">
+            <option value="factory">مصنع ملابس</option>
+            <option value="supplier">مورد خامات</option>
+            <option value="wholesaler">تاجر جملة</option>
+            <option value="retailer">تاجر تجزئة</option>
+            <option value="brand">صاحب براند</option>
+            <option value="service_provider">مقدم خدمة صناعية</option>
+            <option value="buyer">شركة تجارية / مشتري</option>
+          </select></div>
+          <div><label class="label">المحافظة</label><input name="governorate" class="input" value="القاهرة" /></div>
+          <div><label class="label">الهاتف</label><input name="phone" class="input" /></div>
+        </div>
+        <div style="margin-bottom:10px;"><label class="label">التخصصات</label><input name="specialties" class="input" placeholder="مثال: هوديز، جينز، أقمشة قطن..." /></div>
+        <div style="margin-bottom:12px;"><label class="label">وصف النشاط</label><textarea name="description" class="input" rows="3"></textarea></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">تسجيل الشركة</button>
+      </form>
+    `);
+  },
+
+  async submitNewCompany(e) {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      const res = await TexlinkAPI.post('/api/orgs', d);
+      UI.toast(res.message);
+      UI.closeModal();
+      await App.loadUser();
+      this.loadNetworkGrid();
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  openAddServiceModal() {
+    UI.openModal('إضافة خدمة صناعية إلى ملف شركتك', `
+      <form onsubmit="TexlinkModules.submitNewService(event)">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+          <div><label class="label">اسم الخدمة *</label><input name="service_name" class="input" required /></div>
+          <div><label class="label">نوع الخدمة</label><select name="service_type" class="input">
+            <option value="dyeing">صباغة وتجهيز</option>
+            <option value="printing">طباعة</option>
+            <option value="embroidery">تطريز</option>
+            <option value="pattern_making">باترون ومقاسات</option>
+            <option value="qc_inspection">فحص جودة (QC)</option>
+            <option value="packaging">تعبئة وتغليف</option>
+            <option value="shipping">شحن</option>
+            <option value="other">أخرى</option>
+          </select></div>
+          <div><label class="label">المحافظة</label><input name="governorate" class="input" value="القاهرة" /></div>
+          <div><label class="label">مدة التنفيذ (أيام)</label><input name="turnaround_days" type="number" min="1" value="3" class="input" /></div>
+          <div style="grid-column:1/-1;"><label class="label">نموذج التسعير</label><input name="pricing_model" class="input" placeholder="مثال: بالكيلو أو بالقطعة" /></div>
+        </div>
+        <div style="margin-bottom:12px;"><label class="label">الوصف</label><textarea name="description" class="input" rows="3"></textarea></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">حفظ الخدمة</button>
+      </form>
+    `);
+  },
+
+  async submitNewService(e) {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    d.turnaround_days = Number(d.turnaround_days || 3);
+    try {
+      const res = await TexlinkAPI.post('/api/network/services', d);
+      UI.toast(res.message);
+      UI.closeModal();
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  // --- Product Details & Persistent Shopping Cart ---
+  async openProductDetail(itemId) {
+    try {
+      const p = await TexlinkAPI.get(`/api/marketplace/products/${itemId}`);
+      UI.openModal(p.name, `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <span class="badge badge-gold">${UI.esc(p.category)}</span>
+          ${UI.statusBadge(p.supplier_verified)}
+        </div>
+        <div style="font-size:20px;font-weight:800;color:var(--gold-600);margin-bottom:10px;">${UI.fmtMoney(p.reference_price)} <span style="font-size:12px;color:var(--text-muted);">/ ${UI.esc(p.unit)}</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--bg-subtle);padding:12px;border-radius:8px;font-size:13px;margin-bottom:12px;">
+          <div><strong>SKU:</strong> ${UI.esc(p.sku)}</div>
+          <div><strong>المورد:</strong> ${UI.esc(p.supplier_name)}</div>
+          <div><strong>التركيب:</strong> ${UI.esc(p.material_composition || '-')}</div>
+          <div><strong>الوزن / العرض:</strong> ${p.gsm || '-'} جم / ${p.width_cm || '-'} سم</div>
+          <div><strong>MOQ:</strong> ${p.moq} ${UI.esc(p.unit)}</div>
+          <div><strong>التوفر / التسليم:</strong> ${UI.esc(p.stock_status)} (${p.lead_time_days} أيام)</div>
+        </div>
+        <p style="font-size:13px;margin-bottom:14px;">${UI.esc(p.description || '')}</p>
+        <div style="display:flex;gap:8px;">
+          ${App.user ? `<button class="btn btn-dark" style="flex:1;" onclick="TexlinkModules.addToCart(${p.id}, ${p.moq});UI.closeModal();">+ إضافة إلى السلة</button>` : ''}
+          <button class="btn btn-outline" onclick="TexlinkModules.openCompanyProfile(${p.org_id})">ملف المورد</button>
+        </div>
+      `);
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  async refreshCartBadge() {
+    try {
+      const cart = await TexlinkAPI.get('/api/marketplace/cart');
+      const btn = document.getElementById('mp-cart-btn');
+      if (btn) btn.textContent = `سلة المشتريات (${cart.count})`;
+    } catch (_) {}
+  },
+
+  async addToCart(catalogItemId, defaultQty = 1) {
+    try {
+      const res = await TexlinkAPI.post('/api/marketplace/cart/items', { catalog_item_id: catalogItemId, quantity: Number(defaultQty) });
+      UI.toast(res.message);
+      this.refreshCartBadge();
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  async openCartModal() {
+    try {
+      const cart = await TexlinkAPI.get('/api/marketplace/cart');
+      if (!cart.items.length) {
+        UI.openModal('سلة المشتريات', `<div class="empty-state">سلة المشتريات فارغة حالياً</div>`);
+        return;
+      }
+      const warnHtml = cart.moq_warnings.length
+        ? `<div style="background:var(--warning-bg);color:#92400E;padding:8px 12px;border-radius:8px;font-size:12px;margin-bottom:10px;">${cart.moq_warnings.map((w) => `• ${UI.esc(w)}`).join('<br>')}</div>`
+        : '';
+      UI.openModal(`سلة المشتريات (${cart.count})`, `
+        ${warnHtml}
+        <table class="table" style="margin-bottom:12px;">
+          <thead><tr><th>المنتج</th><th>المورد</th><th>الكمية</th><th>الإجمالي</th><th></th></tr></thead>
+          <tbody>
+            ${cart.items.map((it) => `<tr>
+              <td><strong>${UI.esc(it.name)}</strong><div style="font-size:11px;color:var(--text-muted);">MOQ: ${it.moq} ${UI.esc(it.unit)}</div></td>
+              <td>${UI.esc(it.supplier_name)}</td>
+              <td>${it.quantity} ${UI.esc(it.unit)}</td>
+              <td><strong>${UI.fmtMoney(it.line_total)}</strong></td>
+              <td><button class="btn btn-outline btn-sm" style="color:var(--danger);" onclick="TexlinkModules.removeCartItem(${it.cart_item_id})">حذف</button></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+        <div style="font-size:16px;font-weight:800;text-align:left;margin-bottom:12px;">الإجمالي المقدر: <span style="color:var(--gold-600);">${UI.fmtMoney(cart.grand_total)}</span></div>
+        <form onsubmit="TexlinkModules.submitCartCheckout(event)">
+          <input type="hidden" name="idempotency_key" value="cart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}" />
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+            <div><label class="label">محافظة التسليم *</label><input name="delivery_governorate" class="input" value="القاهرة" required /></div>
+            <div><label class="label">كود إحالة (اختياري)</label><input name="affiliate_code" class="input" placeholder="TEX-..." /></div>
+          </div>
+          <div style="margin-bottom:12px;"><label class="label">عنوان التسليم وملاحظات</label><input name="delivery_address" class="input" /></div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">إتمام الطلب وإنشاء أوامر شراء فعلية</button>
+        </form>
+      `);
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  async removeCartItem(cartItemId) {
+    try {
+      await TexlinkAPI.del(`/api/marketplace/cart/items/${cartItemId}`);
+      this.refreshCartBadge();
+      this.openCartModal();
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  async submitCartCheckout(e) {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      const res = await TexlinkAPI.post('/api/marketplace/cart/checkout', {
+        delivery_governorate: d.delivery_governorate,
+        delivery_address: d.delivery_address || '',
+        affiliate_code: d.affiliate_code || null,
+        idempotency_key: d.idempotency_key,
+      });
+      UI.toast(res.message);
+      UI.closeModal();
+      this.refreshCartBadge();
+      Workspace.render('orders');
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  // --- 9-Stage Order Workflow Controls (Stage / Deliver / Collect / Cancel / Reject) ---
+  async openOrderWorkflowModal(orderId) {
+    try {
+      const data = await TexlinkAPI.get(`/api/orders/${orderId}`);
+      const o = data.order;
+      const isAdmin = App.user?.platform_role === 'admin';
+      const stages = ['new', 'under_review', 'quotation', 'approved', 'processing', 'shipped', 'delivered', 'collected', 'completed'];
+      const stageLabels = {
+        new: 'جديد', under_review: 'مراجعة', quotation: 'عرض سعر', approved: 'معتمد',
+        processing: 'تجهيز', shipped: 'شحن', delivered: 'تسليم', collected: 'تحصيل', completed: 'مكتمل',
+      };
+      const curIdx = stages.indexOf(o.commercial_stage || 'new');
+      const stepperHtml = stages.map((st, idx) => `
+        <span class="badge ${idx < curIdx ? 'badge-success' : idx === curIdx ? 'badge-gold' : 'badge-neutral'}" style="font-size:11px;">${stageLabels[st]}</span>
+      `).join(' → ');
+
+      const reasonBanner = (o.cancel_reason || o.reject_reason)
+        ? `<div style="background:var(--danger-bg);color:var(--danger);padding:10px;border-radius:8px;margin-bottom:10px;font-size:12px;">
+            <strong>${o.reject_reason ? 'سبب الرفض' : 'سبب الإلغاء'}:</strong> ${UI.esc(o.reject_reason || o.cancel_reason)}
+          </div>`
+        : '';
+
+      UI.openModal(`دورة الطلب: ${o.order_number}`, `
+        <div style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${stepperHtml}</div>
+        ${reasonBanner}
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--bg-subtle);padding:10px;border-radius:8px;font-size:13px;margin-bottom:12px;">
+          <div><strong>الإجمالي:</strong> ${UI.fmtMoney(o.total_amount)}</div>
+          <div><strong>المحصّل:</strong> ${UI.fmtMoney(o.collected_amount || 0)} (${UI.statusBadge(o.payment_status)})</div>
+          <div><strong>المشتري:</strong> ${UI.esc(o.buyer_name)}</div>
+          <div><strong>المورد:</strong> ${UI.esc(o.seller_name)}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <select id="owf-stage" class="input" style="max-width:190px;">${stages.map((s) => `<option value="${s}" ${o.commercial_stage === s ? 'selected' : ''}>${stageLabels[s]} (${s})</option>`).join('')}</select>
+          <button class="btn btn-dark btn-sm" onclick="TexlinkModules.setCommercialStage(${o.id})">تحديث المرحلة</button>
+          <button class="btn btn-outline btn-sm" onclick="TexlinkModules.recordDeliveryPrompt(${o.id})">توثيق التسليم</button>
+          ${isAdmin ? `<button class="btn btn-primary btn-sm" onclick="TexlinkModules.recordCollectPrompt(${o.id}, ${o.total_amount})">تسجيل التحصيل</button>` : ''}
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:14px;">
+          <button class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);" onclick="TexlinkModules.cancelOrderPrompt(${o.id})">إلغاء الطلب (بسبب)</button>
+          <button class="btn btn-outline btn-sm" style="color:var(--warning);border-color:var(--warning);" onclick="TexlinkModules.rejectOrderPrompt(${o.id})">رفض الطلب (بسبب)</button>
+        </div>
+        <h4 style="margin-bottom:6px;">سجل الأحداث (${data.events.length})</h4>
+        <div style="max-height:180px;overflow-y:auto;font-size:12px;">
+          ${data.events.map((ev) => `<div style="padding:6px 0;border-bottom:1px solid var(--border);"><strong>${UI.esc(ev.event_type)}</strong>: ${UI.esc(ev.description)} <span style="color:var(--text-muted);">(${UI.esc((ev.created_at || '').slice(0, 16))})</span></div>`).join('')}
+        </div>
+      `);
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  async setCommercialStage(orderId) {
+    const commercial_stage = document.getElementById('owf-stage').value;
+    try {
+      const res = await TexlinkAPI.put(`/api/marketplace/orders/${orderId}/stage`, { commercial_stage });
+      UI.toast(res.message);
+      this.openOrderWorkflowModal(orderId);
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  async recordDeliveryPrompt(orderId) {
+    const received_by_name = prompt('اسم المستلم:', '');
+    if (received_by_name === null) return;
+    const delivery_record_notes = prompt('ملاحظات التسليم:', 'تم التسليم ومطابقة الكميات');
+    if (!delivery_record_notes) return;
+    try {
+      const res = await TexlinkAPI.post(`/api/marketplace/orders/${orderId}/deliver`, { received_by_name, delivery_record_notes });
+      UI.toast(res.message);
+      this.openOrderWorkflowModal(orderId);
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  async recordCollectPrompt(orderId, totalAmt) {
+    const val = prompt('أدخل المبلغ المحصل (ج.م):', String(totalAmt));
+    if (!val) return;
+    try {
+      const res = await TexlinkAPI.post(`/api/marketplace/orders/${orderId}/collect`, { collected_amount: Number(val), mark_completed: true });
+      UI.toast(res.message);
+      this.openOrderWorkflowModal(orderId);
+    } catch (err) {
+      UI.toast(err.message, true);
+    }
+  },
+
+  cancelOrderPrompt(orderId) {
+    UI.openModal('إلغاء الطلب — سبب إلزامي', `
+      <form onsubmit="TexlinkModules.submitOrderReason(event, ${orderId}, 'cancel')">
+        <div style="margin-bottom:12px;">
+          <label class="label">سبب الإلغاء (5 أحرف على الأقل) *</label>
+          <textarea name="reason" class="input" rows="3" minlength="5" required placeholder="مثال: تم تأجيل خطة الإنتاج..."></textarea>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="TexlinkModules.openOrderWorkflowModal(${orderId})">رجوع</button>
+          <button type="submit" class="btn btn-dark btn-sm" style="background:var(--danger);">تأكيد الإلغاء</button>
+        </div>
+      </form>
+    `);
+  },
+
+  rejectOrderPrompt(orderId) {
+    UI.openModal('رفض الطلب — سبب إلزامي', `
+      <form onsubmit="TexlinkModules.submitOrderReason(event, ${orderId}, 'reject')">
+        <div style="margin-bottom:12px;">
+          <label class="label">سبب الرفض (5 أحرف على الأقل) *</label>
+          <textarea name="reason" class="input" rows="3" minlength="5" required placeholder="مثال: نفاد الكمية المطلوبة من هذا اللون..."></textarea>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="TexlinkModules.openOrderWorkflowModal(${orderId})">رجوع</button>
+          <button type="submit" class="btn btn-dark btn-sm" style="background:var(--warning);">تأكيد الرفض</button>
+        </div>
+      </form>
+    `);
+  },
+
+  async submitOrderReason(e, orderId, action) {
+    e.preventDefault();
+    const reason = new FormData(e.target).get('reason');
+    try {
+      const res = await TexlinkAPI.post(`/api/marketplace/orders/${orderId}/${action}`, { reason });
+      UI.toast(res.message);
+      this.openOrderWorkflowModal(orderId);
     } catch (err) {
       UI.toast(err.message, true);
     }

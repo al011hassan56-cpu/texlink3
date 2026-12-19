@@ -162,10 +162,10 @@ window.UI = {
     const root = document.getElementById('modal-root');
     root.innerHTML = `
       <div class="modal-backdrop" id="modal-backdrop">
-        <div class="modal-card">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-label="${this.esc(title)}">
           <div class="modal-header">
             <h3>${this.esc(title)}</h3>
-            <button class="btn btn-outline btn-sm" id="modal-close-btn">إغلاق</button>
+            <button class="btn btn-outline btn-sm" id="modal-close-btn" aria-label="إغلاق النافذة">إغلاق</button>
           </div>
           <div class="modal-body">${bodyHtml}</div>
         </div>
@@ -174,6 +174,39 @@ window.UI = {
     document.getElementById('modal-close-btn').onclick = () => this.closeModal();
     document.getElementById('modal-backdrop').onclick = (e) => {
       if (e.target.id === 'modal-backdrop') this.closeModal();
+    };
+    const escHandler = (e) => {
+      if (e.key === 'Escape') {
+        this.closeModal();
+        document.removeEventListener('keydown', escHandler);
+      }
+    };
+    document.addEventListener('keydown', escHandler);
+  },
+
+  loading(text = 'جاري تحميل البيانات...') {
+    return `<div class="loading-state" role="status"><span class="spinner" aria-hidden="true"></span><span>${this.esc(text)}</span></div>`;
+  },
+
+  emptyState(text = 'لا توجد بيانات حالياً') {
+    return `<div class="empty-state">${this.esc(text)}</div>`;
+  },
+
+  errorState(text = 'حدث خطأ أثناء تحميل البيانات') {
+    return `<div class="error-banner" role="alert">${this.esc(text)}</div>`;
+  },
+
+  confirm(title, message, onConfirm, confirmLabel = 'تأكيد') {
+    this.openModal(title, `
+      <p style="margin-bottom:16px;font-size:14px;">${this.esc(message)}</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button class="btn btn-outline btn-sm" onclick="UI.closeModal()">إلغاء</button>
+        <button class="btn btn-primary btn-sm" id="ui-confirm-ok">${this.esc(confirmLabel)}</button>
+      </div>
+    `);
+    document.getElementById('ui-confirm-ok').onclick = () => {
+      this.closeModal();
+      if (typeof onConfirm === 'function') onConfirm();
     };
   },
 

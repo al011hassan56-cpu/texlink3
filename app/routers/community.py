@@ -17,6 +17,26 @@ class PostCreate(BaseModel):
     tags: str = Field(default="", max_length=200)
     location: str = Field(default="", max_length=100)
     event_date: str = Field(default="", max_length=30)
+    linked_org_id: Optional[int] = None
+
+
+class PostUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=4, max_length=200)
+    content: Optional[str] = Field(default=None, min_length=10, max_length=4000)
+    tags: Optional[str] = None
+    location: Optional[str] = None
+
+
+class MemberProfileUpsert(BaseModel):
+    profile_type: Literal["student", "graduate", "specialist", "recruiter", "other"] = "student"
+    university: str = Field(default="", max_length=160)
+    major: str = Field(default="", max_length=160)
+    graduation_year: Optional[int] = Field(default=None, ge=1960, le=2035)
+    skills: str = Field(default="", max_length=500)
+    portfolio_url: str = Field(default="", max_length=300)
+    looking_for: Literal["training", "job", "freelance", "networking", "hiring"] = "training"
+    visibility: Literal["public", "authenticated", "private"] = "authenticated"
+    bio: str = Field(default="", max_length=1000)
 
 
 class CommentCreate(BaseModel):
@@ -80,7 +100,32 @@ def list_posts(
 
 @router.post("/posts", status_code=status.HTTP_201_CREATED)
 def create_post(payload: PostCreate, user: dict = Depends(get_current_user)):
+    author_org_id = None
     with get_db() as db:
+        # Authorized business-profile linking only (prevent impersonating another factory/company!)
+        if payload.linked_org_id is not None:
+            is_member = db.execute(
+                "SELECT id FROM organization_members WHERE org_id = ? AND user_id = ? AND status = 'active'",
+                (payload.linked_org_id, user["id"]),
+            ).fetchone()
+            if not is_member and not is_admin_user(user):
+                raise HTTPException(status_code=403, detail="غير مصرح لك بالنشر باسم هذه المنشأة")
+            author_org_id = payload.linked_org_id
+        else:
+            author_org_id = user.get("active_org_id")
+
+        # Anti-spam: block exact duplicate title+content by same user within 60 minutes
+        dup = db.execute(
+            """
+            SELECT id FROM community_posts
+            WHERE author_user_id = ? AND title = ? AND content = ?
+              AND created_at >= datetime('now', '-60 minutes')
+            """,
+            (user["id"], payload.title.strip(), payload.content.strip()),
+        ).fetchone()
+        if dup:
+            raise HTTPException(status_code=409, detail="تم نشر هذا المحتوى بالفعل مؤخراً (حماية من التكرار والسبام)")
+
         cur = db.execute(
             """
             INSERT INTO community_posts (
@@ -89,13 +134,47 @@ def create_post(payload: PostCreate, user: dict = Depends(get_current_user)):
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                user["id"], user.get("active_org_id"), payload.category,
+                user["id"], author_org_id, payload.category,
                 payload.title.strip(), payload.content.strip(), payload.tags.strip(),
                 payload.location.strip(), payload.event_date.strip(),
             ),
         )
-        log_audit(db, user["id"], user.get("active_org_id"), "COMMUNITY_POST_CREATED", "community_post", cur.lastrowid, payload.category)
-    return {"id": cur.lastrowid, "message": "تم نشر المحتوى في المجتمع المهني بنجاح"}
+        log_audit(db, user["id"], author_org_id, "COMMUNITY_POST_CREATED", "community_post", cur.lastrowid, payload.category)
+    return {"id": cur.lastrowid, "author_org_id": author_org_id, "message": "تم نشر المحتوى في المجتمع المهني بنجاح"}
+
+
+@router.put("/posts/{post_id}")
+def update_post(post_id: int, payload: PostUpdate, user: dict = Depends(get_current_user)):
+    with get_db() as db:
+        p = db.execute("SELECT author_user_id FROM community_posts WHERE id = ?", (post_id,)).fetchone()
+        if not p:
+            raise HTTPException(status_code=404, detail="المنشور غير موجود")
+        if p["author_user_id"] != user["id"] and not is_admin_user(user):
+            raise HTTPException(status_code=403, detail="غير مصرح لك بتعديل هذا المنشور")
+        db.execute(
+            """
+            UPDATE community_posts
+            SET title = COALESCE(?, title), content = COALESCE(?, content),
+                tags = COALESCE(?, tags), location = COALESCE(?, location),
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (payload.title, payload.content, payload.tags, payload.location, post_id),
+        )
+    return {"message": "تم تحديث المنشور بنجاح"}
+
+
+@router.delete("/posts/{post_id}")
+def delete_post(post_id: int, user: dict = Depends(get_current_user)):
+    with get_db() as db:
+        p = db.execute("SELECT author_user_id FROM community_posts WHERE id = ?", (post_id,)).fetchone()
+        if not p:
+            raise HTTPException(status_code=404, detail="المنشور غير موجود")
+        if p["author_user_id"] != user["id"] and not is_admin_user(user):
+            raise HTTPException(status_code=403, detail="غير مصرح لك بحذف هذا المنشور")
+        db.execute("UPDATE community_posts SET status = 'removed', updated_at = datetime('now') WHERE id = ?", (post_id,))
+        log_audit(db, user["id"], None, "COMMUNITY_POST_REMOVED", "community_post", post_id)
+    return {"message": "تم حذف المنشور بنجاح"}
 
 
 @router.get("/posts/{post_id}")
@@ -132,12 +211,110 @@ def add_comment(post_id: int, payload: CommentCreate, user: dict = Depends(get_c
         post = db.execute("SELECT id, status FROM community_posts WHERE id = ?", (post_id,)).fetchone()
         if not post or post["status"] != "published":
             raise HTTPException(status_code=404, detail="المنشور غير موجود أو مخفي")
+        # Anti-spam: reject identical comment within 5 minutes
+        dup = db.execute(
+            """
+            SELECT id FROM community_comments
+            WHERE post_id = ? AND author_user_id = ? AND content = ?
+              AND created_at >= datetime('now', '-5 minutes')
+            """,
+            (post_id, user["id"], payload.content.strip()),
+        ).fetchone()
+        if dup:
+            raise HTTPException(status_code=409, detail="تم إرسال نفس التعليق مؤخراً (حماية من السبام)")
         cur = db.execute(
             "INSERT INTO community_comments (post_id, author_user_id, content) VALUES (?, ?, ?)",
             (post_id, user["id"], payload.content.strip()),
         )
         db.execute("UPDATE community_posts SET comments_count = comments_count + 1 WHERE id = ?", (post_id,))
     return {"id": cur.lastrowid, "message": "تم إضافة التعليق"}
+
+
+# --- Student, Graduate & Specialist Profiles with Privacy Controls ---
+@router.get("/profiles/me")
+def get_my_member_profile(user: dict = Depends(get_current_user)):
+    with get_db() as db:
+        row = db.execute("SELECT * FROM member_profiles WHERE user_id = ?", (user["id"],)).fetchone()
+    return {"profile": dict(row) if row else None}
+
+
+@router.put("/profiles/me")
+def upsert_my_member_profile(payload: MemberProfileUpsert, user: dict = Depends(get_current_user)):
+    with get_db() as db:
+        existing = db.execute("SELECT id FROM member_profiles WHERE user_id = ?", (user["id"],)).fetchone()
+        if existing:
+            db.execute(
+                """
+                UPDATE member_profiles
+                SET profile_type = ?, university = ?, major = ?, graduation_year = ?,
+                    skills = ?, portfolio_url = ?, looking_for = ?, visibility = ?, bio = ?,
+                    updated_at = datetime('now')
+                WHERE user_id = ?
+                """,
+                (
+                    payload.profile_type, payload.university.strip(), payload.major.strip(),
+                    payload.graduation_year, payload.skills.strip(), payload.portfolio_url.strip(),
+                    payload.looking_for, payload.visibility, payload.bio.strip(), user["id"],
+                ),
+            )
+            pid = existing["id"]
+        else:
+            cur = db.execute(
+                """
+                INSERT INTO member_profiles (
+                    user_id, profile_type, university, major, graduation_year,
+                    skills, portfolio_url, looking_for, visibility, bio
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user["id"], payload.profile_type, payload.university.strip(), payload.major.strip(),
+                    payload.graduation_year, payload.skills.strip(), payload.portfolio_url.strip(),
+                    payload.looking_for, payload.visibility, payload.bio.strip(),
+                ),
+            )
+            pid = cur.lastrowid
+    return {"id": pid, "message": "تم حفظ ملفك المهني في المجتمع بنجاح"}
+
+
+@router.get("/profiles")
+def list_member_profiles(
+    profile_type: str | None = Query(default=None),
+    looking_for: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    user: dict | None = Depends(optional_current_user),
+):
+    sql = """
+        SELECT mp.id, mp.user_id, mp.profile_type, mp.university, mp.major, mp.graduation_year,
+               mp.skills, mp.portfolio_url, mp.looking_for, mp.visibility, mp.bio,
+               u.full_name, u.governorate
+        FROM member_profiles mp
+        JOIN users u ON u.id = mp.user_id
+        WHERE u.is_active = 1
+    """
+    params: list = []
+    if is_admin_user(user):
+        pass
+    elif user:
+        sql += " AND (mp.visibility IN ('public', 'authenticated') OR mp.user_id = ?)"
+        params.append(user["id"])
+    else:
+        sql += " AND mp.visibility = 'public'"
+
+    if profile_type:
+        sql += " AND mp.profile_type = ?"
+        params.append(profile_type)
+    if looking_for:
+        sql += " AND mp.looking_for = ?"
+        params.append(looking_for)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        sql += " AND (u.full_name LIKE ? OR mp.skills LIKE ? OR mp.major LIKE ? OR mp.university LIKE ?)"
+        params.extend([like, like, like, like])
+    sql += " ORDER BY mp.id DESC LIMIT 50"
+    with get_db() as db:
+        rows = db.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
 
 
 @router.post("/posts/{post_id}/react")

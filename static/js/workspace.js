@@ -996,7 +996,10 @@ window.Workspace = {
                   <td>${UI.esc(o.carrier_name || '-')}</td>
                   <td><strong>${UI.fmtMoney(o.total_amount)}</strong></td>
                   <td>${UI.statusBadge(o.status)}</td>
-                  <td><button class="btn btn-dark btn-sm" onclick="Workspace.openOrderModal(${o.id})">التفاصيل والتتبع</button></td>
+                  <td>
+                    <button class="btn btn-dark btn-sm" onclick="Workspace.openOrderModal(${o.id})">التفاصيل والتتبع</button>
+                    <button class="btn btn-primary btn-sm" onclick="TexlinkModules.openOrderWorkflowModal(${o.id})">دورة الطلب</button>
+                  </td>
                 </tr>
               `).join('') : `<tr><td colspan="8"><div class="empty-state">لا توجد ملفات تنفيذ حالياً</div></td></tr>`}
             </tbody>

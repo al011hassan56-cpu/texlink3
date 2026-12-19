@@ -298,17 +298,31 @@ def admin_resolve_dispute(dispute_id: int, payload: DisputeResolve, admin: dict 
 
 
 @router.get("/admin/audit-logs")
-def admin_audit_logs(admin: dict = Depends(require_admin)):
+def admin_audit_logs(
+    action: str | None = None,
+    entity_type: str | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
+    paginated: bool = False,
+    admin: dict = Depends(require_admin),
+):
+    from app.services.common import normalize_pagination
+    from_where = "FROM audit_logs al LEFT JOIN users u ON u.id = al.actor_user_id WHERE 1=1"
+    params: list = []
+    if action:
+        from_where += " AND al.action = ?"
+        params.append(action)
+    if entity_type:
+        from_where += " AND al.entity_type = ?"
+        params.append(entity_type)
+    select_sql = "SELECT al.*, u.full_name AS actor_name, u.email AS actor_email"
+    lim, off = normalize_pagination(limit, offset, default_limit=100)
     with get_db() as db:
-        rows = db.execute(
-            """
-            SELECT al.*, u.full_name AS actor_name, u.email AS actor_email
-            FROM audit_logs al
-            LEFT JOIN users u ON u.id = al.actor_user_id
-            ORDER BY al.id DESC
-            LIMIT 100
-            """
-        ).fetchall()
+        if paginated:
+            total = int(db.execute(f"SELECT COUNT(*) AS c {from_where}", params).fetchone()["c"])
+            rows = db.execute(f"{select_sql} {from_where} ORDER BY al.id DESC LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
+            return {"items": [dict(r) for r in rows], "total": total, "limit": lim, "offset": off}
+        rows = db.execute(f"{select_sql} {from_where} ORDER BY al.id DESC LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
     return [dict(r) for r in rows]
 
 

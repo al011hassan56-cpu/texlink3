@@ -38,12 +38,13 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
-def create_access_token(user_id: int, platform_role: str) -> str:
+def create_access_token(user_id: int, platform_role: str, token_version: int = 1) -> str:
     header = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode("utf-8"))
     now = int(time.time())
     payload_dict = {
         "sub": str(user_id),
         "role": platform_role,
+        "tv": int(token_version),
         "iat": now,
         "exp": now + settings.TOKEN_EXPIRE_MINUTES * 60,
     }
@@ -87,7 +88,11 @@ def extract_token(request: Request) -> str | None:
 
 def _load_user_dict(db, user_id: int) -> dict[str, Any] | None:
     cols = {r["name"] for r in db.execute("PRAGMA table_info(users)").fetchall()}
-    ext_select = ", account_type, bio, avatar_url, governorate" if "account_type" in cols else ""
+    ext_parts = []
+    for c in ("account_type", "bio", "avatar_url", "governorate", "token_version"):
+        if c in cols:
+            ext_parts.append(c)
+    ext_select = (", " + ", ".join(ext_parts)) if ext_parts else ""
     row = db.execute(
         f"""
         SELECT id, full_name, email, phone, platform_role, is_verified, is_active, active_org_id, created_at{ext_select}
@@ -99,6 +104,7 @@ def _load_user_dict(db, user_id: int) -> dict[str, Any] | None:
         return None
     user = dict(row)
     user.setdefault("account_type", "super_admin" if user["platform_role"] == "admin" else "regular_user")
+    user.setdefault("token_version", 1)
     memberships = db.execute(
         """
         SELECT om.org_id, om.role, o.name AS org_name, o.org_type, o.verification_status, o.governorate
@@ -142,10 +148,13 @@ def get_current_user(request: Request) -> dict[str, Any]:
         )
     payload = decode_access_token(token)
     user_id = int(payload["sub"])
+    token_tv = int(payload.get("tv", 1))
     with get_db() as db:
         user = _load_user_dict(db, user_id)
         if not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="الحساب غير نشط أو غير موجود")
+        if int(user.get("token_version", 1)) != token_tv:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="تم تسجيل الخروج من هذه الجلسة، يرجى تسجيل الدخول مجدداً")
         return user
 
 
@@ -156,8 +165,12 @@ def optional_current_user(request: Request) -> dict[str, Any] | None:
     try:
         payload = decode_access_token(token)
         user_id = int(payload["sub"])
+        token_tv = int(payload.get("tv", 1))
         with get_db() as db:
-            return _load_user_dict(db, user_id)
+            user = _load_user_dict(db, user_id)
+            if user and int(user.get("token_version", 1)) != token_tv:
+                return None
+            return user
     except Exception:
         return None
 

@@ -14,6 +14,7 @@ from app.config import settings
 from app.database import get_db
 from app.security import assert_org_role, get_current_user, is_admin_user, require_admin
 from app.services.audit import log_audit, notify_org_members
+from app.services.common import normalize_pagination
 
 router = APIRouter(prefix="/api/marketplace", tags=["Marketplace & Commerce"])
 
@@ -143,40 +144,50 @@ def list_marketplace_products(
     min_price: float | None = Query(default=None),
     max_price: float | None = Query(default=None),
     q: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=100),
+    offset: int | None = Query(default=None, ge=0),
+    paginated: bool = Query(default=False),
 ):
-    sql = """
-        SELECT c.*, o.name AS supplier_name, o.org_type AS supplier_type,
-               o.governorate AS supplier_governorate, o.verification_status AS supplier_verified,
-               o.rating_avg AS supplier_rating
+    from_where = """
         FROM catalog_items c
         JOIN organizations o ON o.id = c.org_id
         WHERE c.is_public = 1 AND o.is_active = 1
     """
     params: list = []
     if category:
-        sql += " AND c.category = ?"
+        from_where += " AND c.category = ?"
         params.append(category)
     if seller_org_id:
-        sql += " AND c.org_id = ?"
+        from_where += " AND c.org_id = ?"
         params.append(seller_org_id)
     if stock_status:
-        sql += " AND c.stock_status = ?"
+        from_where += " AND c.stock_status = ?"
         params.append(stock_status)
     if affiliate_only:
-        sql += " AND c.affiliate_enabled = 1"
+        from_where += " AND c.affiliate_enabled = 1"
     if min_price is not None:
-        sql += " AND c.reference_price >= ?"
+        from_where += " AND c.reference_price >= ?"
         params.append(min_price)
     if max_price is not None:
-        sql += " AND c.reference_price <= ?"
+        from_where += " AND c.reference_price <= ?"
         params.append(max_price)
     if q and q.strip():
         like = f"%{q.strip()}%"
-        sql += " AND (c.name LIKE ? OR c.sku LIKE ? OR c.description LIKE ? OR o.name LIKE ?)"
+        from_where += " AND (c.name LIKE ? OR c.sku LIKE ? OR c.description LIKE ? OR o.name LIKE ?)"
         params.extend([like, like, like, like])
-    sql += " ORDER BY c.is_featured DESC, c.id DESC"
+    select_sql = """
+        SELECT c.*, o.name AS supplier_name, o.org_type AS supplier_type,
+               o.governorate AS supplier_governorate, o.verification_status AS supplier_verified,
+               o.rating_avg AS supplier_rating
+    """
+    order_sql = " ORDER BY c.is_featured DESC, c.id DESC"
+    lim, off = normalize_pagination(limit, offset, default_limit=50)
     with get_db() as db:
-        rows = db.execute(sql, params).fetchall()
+        if paginated:
+            total = int(db.execute(f"SELECT COUNT(*) AS c {from_where}", params).fetchone()["c"])
+            rows = db.execute(f"{select_sql} {from_where} {order_sql} LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
+            return {"items": [dict(r) for r in rows], "total": total, "limit": lim, "offset": off}
+        rows = db.execute(f"{select_sql} {from_where} {order_sql} LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
     return [dict(r) for r in rows]
 
 

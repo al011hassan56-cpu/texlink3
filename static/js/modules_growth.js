@@ -4,12 +4,39 @@ window.TexlinkModules = window.TexlinkModules || {};
 Object.assign(window.TexlinkModules, {
   // ======================= 3. ORDER FINANCING =======================
   async viewFinancing(el) {
-    const isAdmin = App.user?.platform_role === 'admin';
-    const [reqData, finMe, oppsData] = await Promise.all([
+    const [reqData, finMe, oppsData, dash] = await Promise.all([
       TexlinkAPI.get('/api/financing/requests').catch(() => ({ disclaimer: '', requests: [] })),
       TexlinkAPI.get('/api/financing/financiers/me').catch(() => ({ profile: null })),
       TexlinkAPI.get('/api/financing/opportunities').catch(() => null),
+      TexlinkAPI.get('/api/financing/dashboard').catch(() => null),
     ]);
+
+    const roleTitles = {
+      admin: 'لوحة تمويل الإدارة',
+      buyer: 'لوحة تمويل المشتري',
+      supplier: 'لوحة تمويل المورد / المصنع',
+      financier: 'لوحة الشريك الممول',
+    };
+
+    const dashHtml = dash ? `
+      <div class="panel" style="margin-bottom:16px;">
+        <div class="panel-header">
+          <span class="panel-title">${roleTitles[dash.role_view] || 'لوحة التمويل'} — فصل القيم المتوقعة عن الفعلية</span>
+          ${dash.role_view === 'financier' ? `<span class="badge ${dash.financier_verified ? 'badge-success' : 'badge-warning'}">${dash.financier_verified ? 'ممول موثّق' : 'بانتظار التوثيق'}</span>` : ''}
+        </div>
+        <div class="panel-body">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+            <div style="background:var(--bg-subtle);padding:12px;border-radius:8px;">
+              <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">القيم المتوقعة (Projected — تقديرات)</div>
+              ${Object.entries(dash.projected || {}).map(([k, v]) => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;"><span>${UI.esc(k)}</span><strong>${typeof v === 'number' && v >= 100 ? UI.fmtMoney(v) : v}</strong></div>`).join('')}
+            </div>
+            <div style="background:var(--success-bg);padding:12px;border-radius:8px;">
+              <div style="font-size:12px;font-weight:700;color:var(--success);margin-bottom:6px;">المعاملات الفعلية المسجلة (Actual)</div>
+              ${Object.entries(dash.actual || {}).map(([k, v]) => `<div style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;"><span>${UI.esc(k)}</span><strong>${typeof v === 'number' && v >= 100 ? UI.fmtMoney(v) : v}</strong></div>`).join('')}
+            </div>
+          </div>
+        </div>
+      </div>` : '';
 
     const stages = {
       draft: 'مسودة', submitted: 'مُرسل', under_review: 'قيد المراجعة', approved: 'معتمد',
@@ -61,6 +88,7 @@ Object.assign(window.TexlinkModules, {
       <div style="background:var(--warning-bg);border:1px solid #F59E0B;color:#92400E;padding:12px 16px;border-radius:10px;margin-bottom:16px;font-size:13px;">
         <strong>تنويه تنظيمي وتشغيلي مهم:</strong> ${UI.esc(reqData.disclaimer || '')}
       </div>
+      ${dashHtml}
       <div class="panel">
         <div class="panel-header">
           <div>
@@ -327,6 +355,8 @@ Object.assign(window.TexlinkModules, {
   // ======================= 4. DIGITAL PRODUCTS (CALCULATORS + PATTERNS) =======================
   async viewDigital(el) {
     const isAdmin = App.user?.platform_role === 'admin';
+    const cats = await TexlinkAPI.get('/api/digital/categories').catch(() => []);
+    const catOpts = cats.map((c) => `<option value="${UI.esc(c.name_ar)}">${UI.esc(c.name_ar)} (${c.products_count})</option>`).join('');
     el.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;margin-bottom:20px;">
         <!-- Garment Costing Calculator -->
@@ -339,14 +369,15 @@ Object.assign(window.TexlinkModules, {
                 <div><label class="label">القماش / قطعة (ج.م)</label><input name="fabric_cost_per_unit" type="number" step="0.01" min="0" value="145" class="input" required /></div>
                 <div><label class="label">الإكسسوارات / قطعة</label><input name="accessories_cost_per_unit" type="number" step="0.01" min="0" value="25" class="input" /></div>
                 <div><label class="label">العمالة / قطعة</label><input name="labor_cost_per_unit" type="number" step="0.01" min="0" value="55" class="input" /></div>
-                <div><label class="label">التشغيل / قطعة</label><input name="overhead_cost_per_unit" type="number" step="0.01" min="0" value="20" class="input" /></div>
+                <div><label class="label">التشغيل والتصنيع / قطعة</label><input name="overhead_cost_per_unit" type="number" step="0.01" min="0" value="20" class="input" /></div>
                 <div><label class="label">التعبئة / قطعة</label><input name="packaging_cost_per_unit" type="number" step="0.01" min="0" value="15" class="input" /></div>
                 <div><label class="label">مصاريف إضافية (إجمالي)</label><input name="extra_expenses_total" type="number" step="0.01" min="0" value="3000" class="input" /></div>
                 <div><label class="label">الكمية (قطعة)</label><input name="quantity" type="number" min="1" value="300" class="input" required /></div>
                 <div><label class="label">هامش الربح المستهدف %</label><input name="desired_margin_pct" type="number" step="0.1" min="0" max="90" value="25" class="input" /></div>
+                <div style="grid-column:1/-1;"><label class="label">سعر البيع المتوقع (اختياري — يحسب الهامش الفعلي)</label><input name="expected_selling_price" type="number" step="0.01" min="0.01" class="input" placeholder="اتركه فارغاً لاستخدام هامش الربح المستهدف" /></div>
               </div>
               <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:10px;"><input type="checkbox" name="save_log" /> حفظ النتيجة في سجلي</label>
-              <button type="submit" class="btn btn-primary" style="width:100%;">احسب التكلفة والسعر المقترح</button>
+              <button type="submit" class="btn btn-primary" style="width:100%;">احسب التكلفة وتحليل الربح</button>
             </form>
             <div id="calc-cost-result" style="margin-top:12px;"></div>
           </div>
@@ -383,9 +414,10 @@ Object.assign(window.TexlinkModules, {
           ${isAdmin ? `<button class="btn btn-primary btn-sm" onclick="TexlinkModules.openAddPatternModal()">+ إضافة باترون / ملف رقمي</button>` : ''}
         </div>
         <div class="panel-body">
-          <div style="display:flex;gap:10px;margin-bottom:14px;">
-            <input id="pat-q" class="input" placeholder="ابحث عن باترون أو موديل..." />
-            <button class="btn btn-dark btn-sm" onclick="TexlinkModules.loadPatternsGrid()">بحث</button>
+          <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
+            <input id="pat-q" class="input" style="flex:2;min-width:180px;" placeholder="ابحث عن باترون أو موديل..." />
+            <select id="pat-cat" class="input" style="flex:1;min-width:160px;"><option value="">جميع التصنيفات</option>${catOpts}</select>
+            <button class="btn btn-dark btn-sm" onclick="TexlinkModules.loadPatternsGrid()">بحث وتصفية</button>
           </div>
           <div id="patterns-grid"></div>
         </div>
@@ -407,18 +439,27 @@ Object.assign(window.TexlinkModules, {
       extra_expenses_total: Number(fd.get('extra_expenses_total') || 0),
       quantity: Number(fd.get('quantity')),
       desired_margin_pct: Number(fd.get('desired_margin_pct')),
+      expected_selling_price: fd.get('expected_selling_price') ? Number(fd.get('expected_selling_price')) : null,
       save_log: fd.get('save_log') === 'on',
     };
     try {
       const res = await TexlinkAPI.post('/api/digital/calculators/costing', body);
       const o = res.outputs;
+      const breakdownHtml = (o.cost_breakdown || []).map((b) => `
+        <div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px dashed var(--border);">
+          <span>${UI.esc(b.label)}</span>
+          <span>${UI.fmtMoney(b.total_amount)} (${b.share_pct}%)</span>
+        </div>
+      `).join('');
       document.getElementById('calc-cost-result').innerHTML = `
         <div style="background:var(--bg-subtle);padding:12px;border-radius:8px;font-size:13px;display:grid;grid-template-columns:1fr 1fr;gap:6px;">
           <div>تكلفة القطعة: <strong>${UI.fmtMoney(o.unit_cost)}</strong></div>
-          <div>إجمالي التكلفة: <strong>${UI.fmtMoney(o.total_cost)}</strong></div>
-          <div>سعر البيع المقترح: <strong style="color:var(--gold-600);">${UI.fmtMoney(o.suggested_selling_price)}</strong></div>
-          <div>ربح القطعة: <strong>${UI.fmtMoney(o.profit_per_unit)} (${o.profit_margin_pct}%)</strong></div>
-          <div style="grid-column:1/-1;border-top:1px solid var(--border);padding-top:6px;">إجمالي الربح المتوقع: <strong style="color:var(--success);font-size:15px;">${UI.fmtMoney(o.expected_total_profit)}</strong></div>
+          <div>إجمالي التكلفة: <strong>${UI.fmtMoney(o.total_production_cost)}</strong></div>
+          <div>سعر البيع: <strong style="color:var(--gold-600);">${UI.fmtMoney(o.expected_selling_price)}</strong></div>
+          <div>إجمالي الإيراد المتوقع: <strong>${UI.fmtMoney(o.expected_total_revenue)}</strong></div>
+          <div>الهامش الإجمالي: <strong>${o.gross_margin_pct}%</strong></div>
+          <div>إجمالي الربح: <strong style="color:${o.gross_profit >= 0 ? 'var(--success)' : 'var(--danger)'};">${UI.fmtMoney(o.gross_profit)}</strong></div>
+          <div style="grid-column:1/-1;margin-top:8px;"><strong>توزيع التكلفة:</strong>${breakdownHtml}</div>
         </div>
       `;
       if (res.saved_log_id) UI.toast('تم حفظ الحساب في سجلك بنجاح');
@@ -459,10 +500,14 @@ Object.assign(window.TexlinkModules, {
 
   async loadPatternsGrid() {
     const q = encodeURIComponent((document.getElementById('pat-q')?.value || '').trim());
+    const cat = encodeURIComponent((document.getElementById('pat-cat')?.value || '').trim());
+    const params = [];
+    if (q) params.push(`q=${q}`);
+    if (cat) params.push(`category=${cat}`);
     const box = document.getElementById('patterns-grid');
     if (!box) return;
     try {
-      const data = await TexlinkAPI.get(`/api/digital/products${q ? '?q=' + q : ''}`);
+      const data = await TexlinkAPI.get(`/api/digital/products${params.length ? '?' + params.join('&') : ''}`);
       if (!data.items.length) {
         box.innerHTML = `<div class="empty-state">لا توجد باترونات أو ملفات رقمية مرفوعة حالياً.<br><small style="color:var(--text-muted);">${UI.esc(data.notice)}</small></div>`;
         return;

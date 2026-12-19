@@ -47,6 +47,16 @@ class AdminPayoutUpdate(BaseModel):
     admin_notes: str = ""
 
 
+class CampaignCreate(BaseModel):
+    name: str = Field(..., min_length=3, max_length=160)
+    catalog_item_id: Optional[int] = None
+    commission_rate: float = Field(..., ge=0, le=0.5)
+    description: str = Field(default="", max_length=1000)
+    starts_at: str = ""
+    ends_at: str = ""
+    status: Literal["draft", "active", "paused", "ended"] = "active"
+
+
 def _gen_code(prefix: str) -> str:
     return f"{prefix}-{datetime.now(timezone.utc).strftime('%y%m')}-{secrets.token_hex(2).upper()}"
 
@@ -166,18 +176,65 @@ def track_referral_click(referral_code: str):
 
 @router.post("/referrals", status_code=status.HTTP_201_CREATED)
 def log_manual_referral(payload: ManualReferralCreate, user: dict = Depends(get_current_user)):
+    contact_norm = payload.lead_contact.strip().lower()
     with get_db() as db:
         acc = db.execute("SELECT * FROM affiliate_accounts WHERE user_id = ? AND status = 'active'", (user["id"],)).fetchone()
         if not acc:
             raise HTTPException(status_code=400, detail="سجل أولاً في برنامج المسوقين بالعمولة")
+        # Prevent duplicate lead attribution by the same affiliate
+        dup = db.execute(
+            "SELECT id FROM referrals WHERE affiliate_id = ? AND LOWER(lead_contact) = ?",
+            (acc["id"], contact_norm),
+        ).fetchone()
+        if dup:
+            raise HTTPException(status_code=409, detail="تم تسجيل هذا العميل المحال مسبقاً — يُمنع تكرار الإحالة")
         cur = db.execute(
             """
             INSERT INTO referrals (affiliate_id, referral_code, lead_name, lead_contact, status)
             VALUES (?, ?, ?, ?, 'tracked')
             """,
-            (acc["id"], acc["referral_code"], payload.lead_name.strip(), payload.lead_contact.strip()),
+            (acc["id"], acc["referral_code"], payload.lead_name.strip(), contact_norm),
         )
     return {"id": cur.lastrowid, "message": "تم تسجيل العميل المحال ومتابعته"}
+
+
+@router.get("/campaigns")
+def list_affiliate_campaigns(include_all: bool = Query(default=False)):
+    sql = """
+        SELECT ac.*, c.name AS product_name, c.sku AS product_sku, c.reference_price
+        FROM affiliate_campaigns ac
+        LEFT JOIN catalog_items c ON c.id = ac.catalog_item_id
+        WHERE 1=1
+    """
+    if not include_all:
+        sql += " AND ac.status = 'active'"
+    sql += " ORDER BY ac.id DESC"
+    with get_db() as db:
+        rows = db.execute(sql).fetchall()
+    return [dict(r) for r in rows]
+
+
+@router.post("/admin/campaigns", status_code=status.HTTP_201_CREATED)
+def create_affiliate_campaign(payload: CampaignCreate, admin: dict = Depends(require_admin)):
+    code = _gen_code("CMP")
+    with get_db() as db:
+        if payload.catalog_item_id is not None:
+            p = db.execute("SELECT id FROM catalog_items WHERE id = ?", (payload.catalog_item_id,)).fetchone()
+            if not p:
+                raise HTTPException(status_code=404, detail="المنتج المرتبط بالحملة غير موجود")
+        cur = db.execute(
+            """
+            INSERT INTO affiliate_campaigns (code, name, catalog_item_id, commission_rate, description, starts_at, ends_at, status, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                code, payload.name.strip(), payload.catalog_item_id, payload.commission_rate,
+                payload.description.strip(), payload.starts_at.strip(), payload.ends_at.strip(),
+                payload.status, admin["id"],
+            ),
+        )
+        log_audit(db, admin["id"], None, "AFFILIATE_CAMPAIGN_CREATED", "affiliate_campaign", cur.lastrowid, code)
+    return {"id": cur.lastrowid, "code": code, "message": "تم إنشاء حملة التسويق بالعمولة بنجاح"}
 
 
 @router.post("/payouts", status_code=status.HTTP_201_CREATED)

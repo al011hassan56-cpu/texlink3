@@ -44,6 +44,11 @@ class Settings:
     UPLOAD_DIR: Path = Path(os.getenv("TEXLINK_UPLOAD_DIR", str(BASE_DIR / "uploads")))
     BACKUP_DIR: Path = Path(os.getenv("TEXLINK_BACKUP_DIR", str(BASE_DIR / "backups")))
     MAX_UPLOAD_BYTES: int = int(os.getenv("TEXLINK_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
+    DEBUG_RETURN_AUTH_TOKENS: bool = (
+        os.getenv("TEXLINK_DEBUG_RETURN_TOKENS", "false").lower() == "true"
+        or os.getenv("TEXLINK_ENV", "development").lower() != "production"
+    )
+    RATE_LIMIT_ENABLED: bool = os.getenv("TEXLINK_RATE_LIMIT_ENABLED", "true").lower() == "true"
 
 
 settings = Settings()

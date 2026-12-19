@@ -11,6 +11,7 @@ from app.models import (
 )
 from app.security import assert_org_role, require_active_org
 from app.services.audit import log_audit, notify_org_members
+from app.services.common import LEGACY_STATUS_TO_STAGE
 
 router = APIRouter(prefix="/api/orders", tags=["Orders & Logistics"])
 
@@ -107,9 +108,10 @@ def update_order_status(order_id: int, payload: OrderStatusUpdate, user: dict = 
             raise HTTPException(status_code=404, detail="الطلب غير موجود")
         _assert_order_party(user, dict(order))
 
+        mapped_stage = LEGACY_STATUS_TO_STAGE.get(payload.status, "new")
         db.execute(
-            "UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ?",
-            (payload.status, order_id),
+            "UPDATE orders SET status = ?, commercial_stage = ?, updated_at = datetime('now') WHERE id = ?",
+            (payload.status, mapped_stage, order_id),
         )
         desc = payload.note.strip() or f"تم تحديث حالة الطلب إلى ({payload.status})"
         db.execute(

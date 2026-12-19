@@ -122,18 +122,36 @@ def admin_master_overview(admin: dict = Depends(require_admin)):
 
 
 @router.get("/users")
-def admin_list_users(admin: dict = Depends(require_admin)):
+def admin_list_users(
+    q: str | None = None,
+    account_type: str | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
+    paginated: bool = False,
+    admin: dict = Depends(require_admin),
+):
+    from app.services.common import normalize_pagination
+    from_where = "FROM users u LEFT JOIN organizations o ON o.id = u.active_org_id WHERE 1=1"
+    params: list = []
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        from_where += " AND (u.full_name LIKE ? OR u.email LIKE ?)"
+        params.extend([like, like])
+    if account_type:
+        from_where += " AND u.account_type = ?"
+        params.append(account_type)
+    select_sql = """
+        SELECT u.id, u.full_name, u.email, u.phone, u.platform_role, u.account_type,
+               u.governorate, u.is_verified, u.is_active, u.active_org_id, u.is_demo, u.created_at,
+               o.name AS active_org_name
+    """
+    lim, off = normalize_pagination(limit, offset, default_limit=50)
     with get_db() as db:
-        rows = db.execute(
-            """
-            SELECT u.id, u.full_name, u.email, u.phone, u.platform_role, u.account_type,
-                   u.governorate, u.is_verified, u.is_active, u.active_org_id, u.is_demo, u.created_at,
-                   o.name AS active_org_name
-            FROM users u
-            LEFT JOIN organizations o ON o.id = u.active_org_id
-            ORDER BY u.id DESC
-            """
-        ).fetchall()
+        if paginated:
+            total = int(db.execute(f"SELECT COUNT(*) AS c {from_where}", params).fetchone()["c"])
+            rows = db.execute(f"{select_sql} {from_where} ORDER BY u.id DESC LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
+            return {"items": [dict(r) for r in rows], "total": total, "limit": lim, "offset": off}
+        rows = db.execute(f"{select_sql} {from_where} ORDER BY u.id DESC LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
     return [dict(r) for r in rows]
 
 

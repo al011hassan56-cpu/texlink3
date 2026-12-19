@@ -2,6 +2,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from app.config import settings
 from app.database import get_db
 from app.models import (
     LoginRequest,
@@ -10,8 +11,9 @@ from app.models import (
     ProfileUpdateRequest,
     SignUpRequest,
 )
-from app.security import create_access_token, get_current_user, hash_password, verify_password
+from app.security import create_access_token, get_current_user, hash_password, optional_current_user, verify_password
 from app.services.audit import log_audit, notify_user
+from app.services.common import is_expired
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -110,16 +112,26 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
             request.client.host if request.client else "",
         )
 
-    token = create_access_token(user_id, "user")
-    response.set_cookie("texlink_token", token, httponly=True, samesite="lax", max_age=86400)
-    return {
+    token = create_access_token(user_id, "user", token_version=1)
+    is_prod = settings.ENV.lower() == "production"
+    response.set_cookie(
+        "texlink_token",
+        token,
+        httponly=True,
+        secure=is_prod,
+        samesite="lax",
+        max_age=settings.TOKEN_EXPIRE_MINUTES * 60,
+    )
+    resp = {
         "access_token": token,
         "token_type": "bearer",
         "user_id": user_id,
         "active_org_id": created_org_id,
-        "verification_token": v_token,
         "message": "تم تسجيل الحساب بنجاح",
     }
+    if settings.DEBUG_RETURN_AUTH_TOKENS:
+        resp["verification_token"] = v_token
+    return resp
 
 
 @router.post("/login")
@@ -144,16 +156,29 @@ def login(payload: LoginRequest, request: Request, response: Response):
         )
         user_id = row["id"]
         platform_role = row["platform_role"]
+        tv = int(row["token_version"]) if "token_version" in row.keys() else 1
 
-    token = create_access_token(user_id, platform_role)
-    response.set_cookie("texlink_token", token, httponly=True, samesite="lax", max_age=86400)
+    token = create_access_token(user_id, platform_role, token_version=tv)
+    is_prod = settings.ENV.lower() == "production"
+    response.set_cookie(
+        "texlink_token",
+        token,
+        httponly=True,
+        secure=is_prod,
+        samesite="lax",
+        max_age=settings.TOKEN_EXPIRE_MINUTES * 60,
+    )
     return {"access_token": token, "token_type": "bearer", "user_id": user_id, "platform_role": platform_role}
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(response: Response, user: dict | None = Depends(optional_current_user)):
+    if user:
+        with get_db() as db:
+            db.execute("UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?", (user["id"],))
+            log_audit(db, user["id"], user.get("active_org_id"), "USER_LOGOUT", "user", user["id"])
     response.delete_cookie("texlink_token")
-    return {"message": "تم تسجيل الخروج بنجاح"}
+    return {"message": "تم تسجيل الخروج وإبطال الجلسة بنجاح"}
 
 
 @router.get("/me")
@@ -192,6 +217,8 @@ def verify_email(token: str):
         ).fetchone()
         if not row:
             raise HTTPException(status_code=400, detail="رمز التحقق غير صالح أو مستخدم مسبقاً")
+        if is_expired(row["expires_at"]):
+            raise HTTPException(status_code=400, detail="انتهت صلاحية رمز التحقق، يرجى طلب رمز جديد")
         db.execute("UPDATE users SET is_verified = 1, updated_at = datetime('now') WHERE id = ?", (row["user_id"],))
         db.execute("UPDATE email_verifications SET used_at = datetime('now') WHERE id = ?", (row["id"],))
         log_audit(db, row["user_id"], None, "EMAIL_VERIFIED", "user", row["user_id"])
@@ -213,10 +240,10 @@ def request_password_reset(payload: PasswordResetRequest):
             (user["id"], r_token, expires_at),
         )
         log_audit(db, user["id"], None, "PASSWORD_RESET_REQUESTED", "user", user["id"])
-    return {
-        "message": "تم إنشاء رمز استعادة كلمة المرور (جاهز للاستخدام المباشر في بيئة الاختبار)",
-        "reset_token": r_token,
-    }
+    resp = {"message": "إذا كان البريد مسجلاً لدينا، تم إنشاء رمز استعادة كلمة المرور"}
+    if settings.DEBUG_RETURN_AUTH_TOKENS:
+        resp["reset_token"] = r_token
+    return resp
 
 
 @router.post("/password-reset/confirm")
@@ -228,8 +255,13 @@ def confirm_password_reset(payload: PasswordResetConfirm):
         ).fetchone()
         if not row:
             raise HTTPException(status_code=400, detail="رمز الاستعادة غير صالح أو منتهي")
+        if is_expired(row["expires_at"]):
+            raise HTTPException(status_code=400, detail="انتهت صلاحية رمز الاستعادة، يرجى طلب رمز جديد")
         pw_hash = hash_password(payload.new_password)
-        db.execute("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?", (pw_hash, row["user_id"]))
+        db.execute(
+            "UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 1) + 1, updated_at = datetime('now') WHERE id = ?",
+            (pw_hash, row["user_id"]),
+        )
         db.execute("UPDATE password_resets SET used_at = datetime('now') WHERE id = ?", (row["id"],))
         log_audit(db, row["user_id"], None, "PASSWORD_RESET_COMPLETED", "user", row["user_id"])
     return {"message": "تم تغيير كلمة المرور بنجاح"}

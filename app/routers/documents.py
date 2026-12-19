@@ -25,6 +25,21 @@ ALLOWED_EXTENSIONS = {
 BLOCKED_PREFIXES = ("text/html", "application/javascript", "text/javascript", "application/x-executable")
 
 
+def _check_magic_bytes(ext: str, raw: bytes) -> bool:
+    head = raw[:16]
+    if ext == ".pdf":
+        return head.startswith(b"%PDF-")
+    if ext == ".png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in (".jpg", ".jpeg"):
+        return head.startswith(b"\xff\xd8\xff")
+    if ext == ".webp":
+        return len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if ext in (".zip", ".xlsx", ".docx"):
+        return head.startswith(b"PK\x03\x04") or head.startswith(b"PK\x05\x06")
+    return True
+
+
 def _ensure_upload_dir() -> Path:
     settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     return settings.UPLOAD_DIR.resolve()
@@ -61,6 +76,8 @@ async def upload_document(
     if len(raw) > settings.MAX_UPLOAD_BYTES:
         mb = settings.MAX_UPLOAD_BYTES // (1024 * 1024)
         raise HTTPException(status_code=413, detail=f"حجم الملف يتجاوز الحد الأقصى ({mb} ميجابايت)")
+    if not _check_magic_bytes(ext, raw):
+        raise HTTPException(status_code=400, detail="محتوى الملف لا يطابق امتداده المعلن (فحص التوقيع الرقمي للملف)")
 
     upload_dir = _ensure_upload_dir()
     stored_name = f"{uuid.uuid4().hex}{ext}"
@@ -172,6 +189,14 @@ def download_document(doc_id: int, user: dict | None = Depends(optional_current_
     file_path = (upload_dir / doc["stored_filename"]).resolve()
     if upload_dir not in file_path.parents or not file_path.is_file():
         raise HTTPException(status_code=404, detail="الملف الفعلي غير متوفر على الخادم")
+
+    # Track real authorized download counts for digital pattern files
+    if doc["entity_type"] == "pattern_file" and doc["entity_id"] and doc["visibility"] != "public":
+        with get_db() as db:
+            db.execute(
+                "UPDATE digital_products SET downloads_count = downloads_count + 1 WHERE id = ?",
+                (doc["entity_id"],),
+            )
 
     return FileResponse(
         path=str(file_path),

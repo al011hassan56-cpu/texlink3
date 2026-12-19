@@ -18,23 +18,31 @@ os.environ["TEXLINK_DEMO_PASSWORD"] = "TestOnlyPass!2026"
 
 from app.main import app  # noqa: E402
 from app.config import settings  # noqa: E402
-
-# Ensure runtime settings point at temp dirs even if config was imported earlier
-settings.DB_PATH = _tmp_db.name
+from app.database import init_db  # noqa: E402
 from pathlib import Path
-settings.UPLOAD_DIR = Path(_tmp_uploads)
-settings.BACKUP_DIR = Path(_tmp_backups)
 
 
 class TestMasterIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._orig_db = settings.DB_PATH
+        cls._orig_up = settings.UPLOAD_DIR
+        cls._orig_bk = settings.BACKUP_DIR
+        settings.DB_PATH = _tmp_db.name
+        settings.UPLOAD_DIR = Path(_tmp_uploads)
+        settings.BACKUP_DIR = Path(_tmp_backups)
+        init_db(_tmp_db.name)
+        from scripts.seed_demo import seed_if_empty
+        seed_if_empty()
         cls.client = TestClient(app)
         cls.client.__enter__()
 
     @classmethod
     def tearDownClass(cls):
         cls.client.__exit__(None, None, None)
+        settings.DB_PATH = cls._orig_db
+        settings.UPLOAD_DIR = cls._orig_up
+        settings.BACKUP_DIR = cls._orig_bk
         for p in (_tmp_db.name,):
             if os.path.exists(p):
                 os.unlink(p)
@@ -289,9 +297,17 @@ class TestMasterIntegration(unittest.TestCase):
         self.assertEqual(ri.status_code, 201, ri.text)
         int_id = ri.json()["id"]
 
+        # Admin moves request through strict review -> approval before accepting financier
+        self.assertEqual(self.client.put(f"/api/financing/requests/{fr_id}/status", json={"status": "under_review"}, headers=self._h(admin_tok)).status_code, 200)
+        self.assertEqual(self.client.put(f"/api/financing/requests/{fr_id}/status", json={"status": "approved"}, headers=self._h(admin_tok)).status_code, 200)
+
         # Admin accepts interest -> status funded
         ra = self.client.post(f"/api/financing/interests/{int_id}/accept", headers=self._h(admin_tok))
-        self.assertEqual(ra.status_code, 200)
+        self.assertEqual(ra.status_code, 200, ra.text)
+
+        # Admin moves funded -> in_execution -> delivered before settlement
+        self.assertEqual(self.client.put(f"/api/financing/requests/{fr_id}/status", json={"status": "in_execution"}, headers=self._h(admin_tok)).status_code, 200)
+        self.assertEqual(self.client.put(f"/api/financing/requests/{fr_id}/status", json={"status": "delivered"}, headers=self._h(admin_tok)).status_code, 200)
 
         # Admin records settlement
         rst = self.client.post(

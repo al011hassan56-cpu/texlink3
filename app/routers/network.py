@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.database import get_db
 from app.security import assert_org_role, get_current_user, is_admin_user, optional_current_user, require_active_org
 from app.services.audit import log_audit, notify_org_members
+from app.services.common import normalize_pagination
 
 router = APIRouter(prefix="/api/network", tags=["Business Network & Profiles"])
 
@@ -58,8 +59,33 @@ def list_network_companies(
     country: str | None = Query(default=None),
     verified_only: bool = Query(default=False),
     q: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=100),
+    offset: int | None = Query(default=None, ge=0),
+    paginated: bool = Query(default=False),
 ):
-    sql = """
+    from_where = """
+        FROM organizations o
+        LEFT JOIN factory_profiles fp ON fp.org_id = o.id
+        WHERE o.is_active = 1 AND o.account_status = 'active'
+    """
+    params: list = []
+    if org_type:
+        from_where += " AND o.org_type = ?"
+        params.append(org_type)
+    if governorate:
+        from_where += " AND o.governorate = ?"
+        params.append(governorate)
+    if country:
+        from_where += " AND o.country = ?"
+        params.append(country)
+    if verified_only:
+        from_where += " AND o.verification_status = 'verified'"
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        from_where += " AND (o.name LIKE ? OR o.specialties LIKE ? OR o.description LIKE ? OR o.city LIKE ?)"
+        params.extend([like, like, like, like])
+
+    select_sql = """
         SELECT o.id, o.name, o.slug, o.org_type, o.governorate, o.country, o.city,
                o.description, o.specialties, o.verification_status, o.membership_status,
                o.account_status, o.moq, o.production_capacity_text, o.logo_url,
@@ -67,30 +93,15 @@ def list_network_companies(
                fp.daily_capacity_units, fp.available_capacity_pct, fp.min_order_qty,
                (SELECT COUNT(*) FROM catalog_items c WHERE c.org_id = o.id AND c.is_public = 1) AS products_count,
                (SELECT COUNT(*) FROM services_directory s WHERE s.org_id = o.id AND s.is_active = 1) AS services_count
-        FROM organizations o
-        LEFT JOIN factory_profiles fp ON fp.org_id = o.id
-        WHERE o.is_active = 1 AND o.account_status = 'active'
     """
-    params: list = []
-    if org_type:
-        sql += " AND o.org_type = ?"
-        params.append(org_type)
-    if governorate:
-        sql += " AND o.governorate = ?"
-        params.append(governorate)
-    if country:
-        sql += " AND o.country = ?"
-        params.append(country)
-    if verified_only:
-        sql += " AND o.verification_status = 'verified'"
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        sql += " AND (o.name LIKE ? OR o.specialties LIKE ? OR o.description LIKE ? OR o.city LIKE ?)"
-        params.extend([like, like, like, like])
-
-    sql += " ORDER BY (o.verification_status = 'verified') DESC, o.rating_avg DESC, o.id DESC"
+    order_sql = " ORDER BY (o.verification_status = 'verified') DESC, o.rating_avg DESC, o.id DESC"
+    lim, off = normalize_pagination(limit, offset, default_limit=50)
     with get_db() as db:
-        rows = db.execute(sql, params).fetchall()
+        if paginated:
+            total = int(db.execute(f"SELECT COUNT(*) AS c {from_where}", params).fetchone()["c"])
+            rows = db.execute(f"{select_sql} {from_where} {order_sql} LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
+            return {"items": [dict(r) for r in rows], "total": total, "limit": lim, "offset": off}
+        rows = db.execute(f"{select_sql} {from_where} {order_sql} LIMIT ? OFFSET ?", [*params, lim, off]).fetchall()
     return [dict(r) for r in rows]
 
 

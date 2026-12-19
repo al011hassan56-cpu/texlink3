@@ -29,6 +29,7 @@ class GarmentCostingInput(BaseModel):
     extra_expenses_total: float = Field(default=0, ge=0)
     quantity: int = Field(..., ge=1)
     desired_margin_pct: float = Field(default=25.0, ge=0, le=95)
+    expected_selling_price: Optional[float] = Field(default=None, gt=0)
     save_log: bool = False
 
 
@@ -56,6 +57,19 @@ class DigitalProductCreate(BaseModel):
     status: Literal["draft", "published", "archived"] = "published"
 
 
+class DigitalProductUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    product_type: Optional[Literal["pattern", "tech_pack", "guide", "template", "calculator_pack"]] = None
+    category: Optional[str] = None
+    garment_style: Optional[str] = None
+    size_range: Optional[str] = None
+    description: Optional[str] = None
+    usage_rights: Optional[str] = None
+    price: Optional[float] = Field(default=None, ge=0)
+    preview_document_id: Optional[int] = None
+    status: Optional[Literal["draft", "published", "archived"]] = None
+
+
 class PatternFileAttach(BaseModel):
     document_id: int
     file_label: str = Field(..., min_length=2, max_length=160)
@@ -75,32 +89,55 @@ def _gen_code(prefix: str) -> str:
 @router.post("/calculators/costing")
 def calculate_garment_costing(payload: GarmentCostingInput, user: dict | None = Depends(optional_current_user)):
     qty = int(payload.quantity)
-    direct_unit = (
-        float(payload.fabric_cost_per_unit)
-        + float(payload.accessories_cost_per_unit)
-        + float(payload.labor_cost_per_unit)
-        + float(payload.overhead_cost_per_unit)
-        + float(payload.packaging_cost_per_unit)
-    )
-    extra_per_unit = float(payload.extra_expenses_total) / qty
-    unit_cost = round(direct_unit + extra_per_unit, 2)
-    total_cost = round(unit_cost * qty, 2)
+    fab = float(payload.fabric_cost_per_unit)
+    acc = float(payload.accessories_cost_per_unit)
+    lab = float(payload.labor_cost_per_unit)
+    ovh = float(payload.overhead_cost_per_unit)
+    pkg = float(payload.packaging_cost_per_unit)
+    extra_total = float(payload.extra_expenses_total)
+    extra_per_unit = extra_total / qty
 
-    margin_pct = float(payload.desired_margin_pct)
-    # Suggested selling price using profit-on-selling-price margin formula (clear & standard)
-    suggested_price = round(unit_cost / (1.0 - margin_pct / 100.0), 2) if margin_pct < 100 else unit_cost
-    profit_per_unit = round(suggested_price - unit_cost, 2)
-    total_revenue = round(suggested_price * qty, 2)
-    total_profit = round(profit_per_unit * qty, 2)
+    direct_unit = fab + acc + lab + ovh + pkg
+    unit_cost = round(direct_unit + extra_per_unit, 2)
+    total_cost = round((direct_unit * qty) + extra_total, 2)
+
+    if payload.expected_selling_price is not None:
+        selling_price = round(float(payload.expected_selling_price), 2)
+        profit_per_unit = round(selling_price - unit_cost, 2)
+        gross_margin_pct = round((profit_per_unit / selling_price) * 100.0, 2) if selling_price > 0 else 0.0
+    else:
+        gross_margin_pct = float(payload.desired_margin_pct)
+        selling_price = round(unit_cost / (1.0 - gross_margin_pct / 100.0), 2) if gross_margin_pct < 100 else unit_cost
+        profit_per_unit = round(selling_price - unit_cost, 2)
+
+    total_revenue = round(selling_price * qty, 2)
+    total_profit = round(total_revenue - total_cost, 2)
+
+    def _share(val: float) -> float:
+        return round((val / total_cost) * 100.0, 2) if total_cost > 0 else 0.0
+
+    cost_breakdown = [
+        {"key": "fabric", "label": "القماش", "unit_amount": round(fab, 2), "total_amount": round(fab * qty, 2), "share_pct": _share(fab * qty)},
+        {"key": "accessories", "label": "الإكسسوارات", "unit_amount": round(acc, 2), "total_amount": round(acc * qty, 2), "share_pct": _share(acc * qty)},
+        {"key": "labor", "label": "العمالة", "unit_amount": round(lab, 2), "total_amount": round(lab * qty, 2), "share_pct": _share(lab * qty)},
+        {"key": "manufacturing_expenses", "label": "مصاريف التصنيع والتشغيل", "unit_amount": round(ovh, 2), "total_amount": round(ovh * qty, 2), "share_pct": _share(ovh * qty)},
+        {"key": "packaging", "label": "التعبئة والتغليف", "unit_amount": round(pkg, 2), "total_amount": round(pkg * qty, 2), "share_pct": _share(pkg * qty)},
+        {"key": "additional_costs", "label": "مصاريف إضافية", "unit_amount": round(extra_per_unit, 2), "total_amount": round(extra_total, 2), "share_pct": _share(extra_total)},
+    ]
 
     outputs = {
         "unit_cost": unit_cost,
         "total_cost": total_cost,
-        "suggested_selling_price": suggested_price,
+        "total_production_cost": total_cost,
+        "suggested_selling_price": selling_price,
+        "expected_selling_price": selling_price,
         "profit_per_unit": profit_per_unit,
-        "profit_margin_pct": margin_pct,
+        "profit_margin_pct": gross_margin_pct,
+        "gross_margin_pct": gross_margin_pct,
         "expected_total_revenue": total_revenue,
         "expected_total_profit": total_profit,
+        "gross_profit": total_profit,
+        "cost_breakdown": cost_breakdown,
         "currency": "EGP",
     }
 
@@ -125,15 +162,20 @@ def calculate_fabric_consumption(payload: FabricConsumptionInput, user: dict | N
     waste_qty = round(net_consumption * (float(payload.waste_pct) / 100.0), 3)
     required_qty = round(net_consumption + waste_qty, 3)
     total_cost = round(required_qty * float(payload.unit_price), 2)
+    cost_per_piece = round(total_cost / int(payload.pieces_count), 2)
     unit_label = "كجم" if payload.unit_type == "kg" else "متر"
 
     outputs = {
         "net_consumption": net_consumption,
         "waste_quantity": waste_qty,
+        "estimated_waste": waste_qty,
         "required_quantity": required_qty,
+        "total_required_fabric": required_qty,
         "unit_label": unit_label,
         "material_cost_total": total_cost,
-        "material_cost_per_piece": round(total_cost / int(payload.pieces_count), 2),
+        "total_fabric_cost": total_cost,
+        "material_cost_per_piece": cost_per_piece,
+        "cost_per_piece": cost_per_piece,
         "currency": "EGP",
     }
 
@@ -166,6 +208,31 @@ def list_my_calculator_logs(user: dict = Depends(get_current_user)):
         d["outputs"] = json.loads(d.pop("outputs_json"))
         result.append(d)
     return result
+
+
+@router.delete("/calculators/logs/{log_id}")
+def delete_calculator_log(log_id: int, user: dict = Depends(get_current_user)):
+    with get_db() as db:
+        row = db.execute("SELECT id, user_id FROM calculator_logs WHERE id = ?", (log_id,)).fetchone()
+        if not row or (row["user_id"] != user["id"] and not is_admin_user(user)):
+            raise HTTPException(status_code=404, detail="السجل غير موجود أو غير مصرح بحذفه")
+        db.execute("DELETE FROM calculator_logs WHERE id = ?", (log_id,))
+    return {"message": "تم حذف سجل الحساب بنجاح"}
+
+
+@router.get("/categories")
+def list_pattern_categories():
+    with get_db() as db:
+        rows = db.execute(
+            """
+            SELECT c.id, c.name_ar, c.slug, c.description,
+                   (SELECT COUNT(*) FROM digital_products dp WHERE dp.category = c.name_ar AND dp.status = 'published') AS products_count
+            FROM categories c
+            WHERE c.scope = 'pattern' AND c.is_active = 1
+            ORDER BY c.sort_order ASC, c.id ASC
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 @router.get("/products")
@@ -293,6 +360,49 @@ def create_digital_product(payload: DigitalProductCreate, admin: dict = Depends(
         )
         log_audit(db, admin["id"], None, "DIGITAL_PRODUCT_CREATED", "digital_product", cur.lastrowid, code)
     return {"id": cur.lastrowid, "code": code, "message": "تم إضافة المنتج الرقمي إلى المكتبة"}
+
+
+@router.put("/products/{product_id}")
+def update_digital_product(product_id: int, payload: DigitalProductUpdate, admin: dict = Depends(require_admin)):
+    with get_db() as db:
+        dp = db.execute("SELECT id FROM digital_products WHERE id = ?", (product_id,)).fetchone()
+        if not dp:
+            raise HTTPException(status_code=404, detail="المنتج الرقمي غير موجود")
+        db.execute(
+            """
+            UPDATE digital_products
+            SET title = COALESCE(?, title),
+                product_type = COALESCE(?, product_type),
+                category = COALESCE(?, category),
+                garment_style = COALESCE(?, garment_style),
+                size_range = COALESCE(?, size_range),
+                description = COALESCE(?, description),
+                usage_rights = COALESCE(?, usage_rights),
+                price = COALESCE(?, price),
+                preview_document_id = COALESCE(?, preview_document_id),
+                status = COALESCE(?, status),
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (
+                payload.title, payload.product_type, payload.category, payload.garment_style,
+                payload.size_range, payload.description, payload.usage_rights, payload.price,
+                payload.preview_document_id, payload.status, product_id,
+            ),
+        )
+        log_audit(db, admin["id"], None, "DIGITAL_PRODUCT_UPDATED", "digital_product", product_id)
+    return {"message": "تم تحديث المنتج الرقمي بنجاح"}
+
+
+@router.delete("/products/{product_id}")
+def archive_digital_product(product_id: int, admin: dict = Depends(require_admin)):
+    with get_db() as db:
+        dp = db.execute("SELECT id FROM digital_products WHERE id = ?", (product_id,)).fetchone()
+        if not dp:
+            raise HTTPException(status_code=404, detail="المنتج الرقمي غير موجود")
+        db.execute("UPDATE digital_products SET status = 'archived', updated_at = datetime('now') WHERE id = ?", (product_id,))
+        log_audit(db, admin["id"], None, "DIGITAL_PRODUCT_ARCHIVED", "digital_product", product_id)
+    return {"message": "تم أرشفة المنتج الرقمي بنجاح"}
 
 
 @router.post("/products/{product_id}/files", status_code=status.HTTP_201_CREATED)

@@ -27,6 +27,32 @@ ALLOWED_STATUSES = (
     "funded", "in_execution", "delivered", "settled", "closed", "rejected",
 )
 
+ALLOWED_FINANCING_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "draft": ("submitted",),
+    "submitted": ("under_review", "rejected"),
+    "under_review": ("approved", "rejected"),
+    "approved": ("funded", "rejected"),
+    "funded": ("in_execution",),
+    "in_execution": ("delivered",),
+    "delivered": ("settled",),
+    "settled": ("closed",),
+    "closed": (),
+    "rejected": (),
+}
+
+
+class FinancingFromOrderCreate(BaseModel):
+    additional_expenses: float = Field(default=0, ge=0)
+    expected_revenue: float = Field(default=0, ge=0)
+    requested_amount: float = Field(..., gt=0)
+    quotation_ref: str = Field(default="", max_length=80)
+    expected_execution_date: str = ""
+    expected_delivery_date: str = ""
+    collection_notes: str = ""
+    submit_immediately: bool = False
+    disclaimer_accepted: bool = True
+    idempotency_key: Optional[str] = Field(default=None, max_length=80)
+
 
 class FinancierProfileUpsert(BaseModel):
     display_name: str = Field(..., min_length=2, max_length=160)
@@ -328,6 +354,13 @@ def get_financing_request_detail(req_id: int, user: dict = Depends(get_current_u
         _assert_fr_access(user, dict(fr), db)
 
         is_owner_or_admin = is_admin_user(user) or fr["requester_user_id"] == user["id"]
+        is_party_org = bool(user.get("active_org_id") and user.get("active_org_id") in (fr["buyer_org_id"], fr["supplier_org_id"]))
+        is_assigned_financier = False
+        if fr["financier_id"]:
+            f_row = db.execute("SELECT user_id FROM financiers WHERE id = ?", (fr["financier_id"],)).fetchone()
+            is_assigned_financier = bool(f_row and f_row["user_id"] == user["id"])
+        has_private_access = is_owner_or_admin or is_party_org or is_assigned_financier
+
         if is_owner_or_admin:
             interests = db.execute(
                 """
@@ -350,26 +383,45 @@ def get_financing_request_detail(req_id: int, user: dict = Depends(get_current_u
                 (req_id, user["id"]),
             ).fetchall()
 
-        txs = db.execute(
-            "SELECT * FROM financing_transactions WHERE financing_request_id = ? ORDER BY id DESC",
-            (req_id,),
-        ).fetchall()
-        settlement = db.execute(
-            "SELECT * FROM settlements WHERE financing_request_id = ? ORDER BY id DESC LIMIT 1",
-            (req_id,),
-        ).fetchone()
-        docs = db.execute(
-            "SELECT id, original_filename, mime_type, file_size, created_at FROM documents WHERE entity_type = 'financing_request' AND entity_id = ?",
-            (req_id,),
-        ).fetchall()
+        # STRICT PRIVACY: unassigned financiers browsing opportunities cannot see private ledger/settlement/docs
+        txs = []
+        settlement = None
+        docs = []
+        if has_private_access:
+            txs = db.execute(
+                "SELECT * FROM financing_transactions WHERE financing_request_id = ? ORDER BY id DESC",
+                (req_id,),
+            ).fetchall()
+            settlement = db.execute(
+                "SELECT * FROM settlements WHERE financing_request_id = ? ORDER BY id DESC LIMIT 1",
+                (req_id,),
+            ).fetchone()
+            docs = db.execute(
+                "SELECT id, original_filename, mime_type, file_size, created_at FROM documents WHERE entity_type = 'financing_request' AND entity_id = ?",
+                (req_id,),
+            ).fetchall()
+
+        buyer_org_ver = None
+        supplier_org_ver = None
+        if fr["buyer_org_id"]:
+            bo = db.execute("SELECT verification_status FROM organizations WHERE id = ?", (fr["buyer_org_id"],)).fetchone()
+            buyer_org_ver = bo["verification_status"] if bo else None
+        if fr["supplier_org_id"]:
+            so = db.execute("SELECT verification_status FROM organizations WHERE id = ?", (fr["supplier_org_id"],)).fetchone()
+            supplier_org_ver = so["verification_status"] if so else None
 
     return {
         "disclaimer": DISCLAIMER_AR,
-        "request": dict(fr),
+        "request": dict(fr) | {
+            "buyer_verification_status": buyer_org_ver,
+            "supplier_verification_status": supplier_org_ver,
+            "allowed_next_statuses": list(ALLOWED_FINANCING_TRANSITIONS.get(fr["status"], ())),
+        },
         "interests": [dict(i) for i in interests],
         "transactions": [dict(t) for t in txs],
         "settlement": dict(settlement) if settlement else None,
         "documents": [dict(d) | {"url": f"/api/documents/{d['id']}/download"} for d in docs],
+        "private_access": has_private_access,
     }
 
 
@@ -380,12 +432,28 @@ def update_financing_status(req_id: int, payload: FinancingStatusUpdate, user: d
         if not fr:
             raise HTTPException(status_code=404, detail="طلب التمويل غير موجود")
 
+        cur_status = fr["status"]
+        target = payload.status
+        allowed = ALLOWED_FINANCING_TRANSITIONS.get(cur_status, ())
+        if target not in allowed:
+            raise HTTPException(
+                status_code=400,
+                detail=f"انتقال غير مسموح به من حالة ({cur_status}) إلى ({target}). الحالات المسموحة: {', '.join(allowed) or 'لا يوجد'}",
+            )
+
         # Requester can only submit their own draft
         if not is_admin_user(user):
-            if fr["requester_user_id"] == user["id"] and fr["status"] == "draft" and payload.status == "submitted":
+            if fr["requester_user_id"] == user["id"] and cur_status == "draft" and target == "submitted":
                 pass
             else:
                 raise HTTPException(status_code=403, detail="تغيير حالة طلب التمويل يتطلب صلاحية الإدارة")
+
+        if target == "funded" and not fr["financier_id"]:
+            raise HTTPException(status_code=400, detail="لا يمكن تحويل الحالة إلى (مموّل) دون تحديد واعتماد شريك ممول أولاً")
+        if target == "settled":
+            stl = db.execute("SELECT id FROM settlements WHERE financing_request_id = ?", (req_id,)).fetchone()
+            if not stl:
+                raise HTTPException(status_code=400, detail="يرجى تسجيل التسوية عبر مسار /settlement أولاً قبل التحويل إلى settled")
 
         db.execute(
             """
@@ -393,17 +461,17 @@ def update_financing_status(req_id: int, payload: FinancingStatusUpdate, user: d
             SET status = ?, admin_notes = COALESCE(NULLIF(?, ''), admin_notes), updated_at = datetime('now')
             WHERE id = ?
             """,
-            (payload.status, payload.admin_notes.strip(), req_id),
+            (target, payload.admin_notes.strip(), req_id),
         )
         notify_user(
             db,
             fr["requester_user_id"],
             "finance",
             f"تحديث طلب التمويل {fr['financing_number']}",
-            f"الحالة الجديدة: {payload.status}",
+            f"تم الانتقال من ({cur_status}) إلى ({target})",
         )
-        log_audit(db, user["id"], user.get("active_org_id"), "FINANCING_STATUS_UPDATED", "financing_request", req_id, payload.status)
-    return {"status": payload.status, "message": "تم تحديث حالة طلب التمويل"}
+        log_audit(db, user["id"], user.get("active_org_id"), "FINANCING_STATUS_UPDATED", "financing_request", req_id, f"{cur_status}->{target}")
+    return {"status": target, "previous_status": cur_status, "message": "تم تحديث حالة طلب التمويل بنجاح"}
 
 
 @router.post("/requests/{req_id}/interest", status_code=status.HTTP_201_CREATED)
@@ -442,20 +510,56 @@ def express_interest(req_id: int, payload: FinancingInterestCreate, user: dict =
 @router.post("/interests/{interest_id}/accept")
 def accept_financier_interest(interest_id: int, admin: dict = Depends(require_admin)):
     with get_db() as db:
-        fi = db.execute("SELECT * FROM financing_interests WHERE id = ?", (interest_id,)).fetchone()
+        fi = db.execute(
+            """
+            SELECT fi.*, f.verification_status, f.display_name
+            FROM financing_interests fi
+            JOIN financiers f ON f.id = fi.financier_id
+            WHERE fi.id = ?
+            """,
+            (interest_id,),
+        ).fetchone()
         if not fi:
             raise HTTPException(status_code=404, detail="طلب الاهتمام غير موجود")
+        if fi["verification_status"] != "verified":
+            raise HTTPException(status_code=400, detail="يجب اعتماد وتوثيق حساب الشريك الممول قبل قبول التمويل")
+
+        fr = db.execute("SELECT * FROM financing_requests WHERE id = ?", (fi["financing_request_id"],)).fetchone()
+        if fr["financier_id"] or fr["status"] in ("funded", "in_execution", "delivered", "settled", "closed"):
+            raise HTTPException(status_code=409, detail="تم تمويل هذا الطلب بالفعل — تم منع التكرار")
+        if fr["status"] != "approved":
+            raise HTTPException(status_code=400, detail="يجب اعتماد طلب التمويل إدارياً (approved) قبل قبول عرض الممول وتمويله")
+
         db.execute("UPDATE financing_interests SET status = 'accepted' WHERE id = ?", (interest_id,))
         db.execute(
             "UPDATE financing_interests SET status = 'declined' WHERE financing_request_id = ? AND id != ?",
             (fi["financing_request_id"], interest_id),
         )
         db.execute(
-            "UPDATE financing_requests SET financier_id = ?, status = 'funded', updated_at = datetime('now') WHERE id = ?",
-            (fi["financier_id"], fi["financing_request_id"]),
+            "UPDATE financing_requests SET financier_id = ?, status = 'funded', agreement_notes = COALESCE(NULLIF(?, ''), agreement_notes), updated_at = datetime('now') WHERE id = ?",
+            (fi["financier_id"], fi["proposed_terms"], fi["financing_request_id"]),
         )
-        log_audit(db, admin["id"], None, "FINANCING_INTEREST_ACCEPTED", "financing_interest", interest_id)
-    return {"message": "تم اعتماد الشريك الممول وتحديث حالة الطلب إلى (مموّل تشغيلياً)"}
+        # Record single funding transaction atomically
+        tx_exists = db.execute(
+            "SELECT id FROM financing_transactions WHERE financing_request_id = ? AND tx_type = 'funding_recorded'",
+            (fi["financing_request_id"],),
+        ).fetchone()
+        if not tx_exists:
+            db.execute(
+                """
+                INSERT INTO financing_transactions (
+                    tx_number, financing_request_id, financier_id, tx_type, amount,
+                    reference_note, payment_channel, recorded_by
+                )
+                VALUES (?, ?, ?, 'funding_recorded', ?, ?, 'تسجيل تشغيلي (خارج المنصة)', ?)
+                """,
+                (
+                    _gen_code("FTX"), fi["financing_request_id"], fi["financier_id"],
+                    fi["proposed_amount"], f"اعتماد الشريك الممول: {fi['display_name']}", admin["id"],
+                ),
+            )
+        log_audit(db, admin["id"], None, "FINANCING_INTEREST_ACCEPTED", "financing_request", fi["financing_request_id"], f"financier={fi['financier_id']}")
+    return {"status": "funded", "message": "تم اعتماد الشريك الممول وتحديث حالة الطلب إلى (مموّل تشغيلياً)"}
 
 
 @router.post("/requests/{req_id}/transactions", status_code=status.HTTP_201_CREATED)
@@ -472,6 +576,14 @@ def record_financing_transaction(req_id: int, payload: FinancingTxCreate, admin:
         fr = db.execute("SELECT * FROM financing_requests WHERE id = ?", (req_id,)).fetchone()
         if not fr:
             raise HTTPException(status_code=404, detail="طلب التمويل غير موجود")
+
+        if payload.tx_type == "funding_recorded":
+            dup_f = db.execute(
+                "SELECT id FROM financing_transactions WHERE financing_request_id = ? AND tx_type = 'funding_recorded'",
+                (req_id,),
+            ).fetchone()
+            if dup_f:
+                raise HTTPException(status_code=409, detail="تم تسجيل قيد التمويل لهذا الطلب مسبقاً — يُمنع التكرار")
 
         tx_num = _gen_code("FTX")
         cur = db.execute(
@@ -508,9 +620,21 @@ def record_settlement(req_id: int, payload: SettlementCreate, admin: dict = Depe
             if dup:
                 return dict(dup) | {"duplicate_prevented": True, "message": "تم منع تكرار التسوية"}
 
+        existing_stl = db.execute(
+            "SELECT id, settlement_number FROM settlements WHERE financing_request_id = ?",
+            (req_id,),
+        ).fetchone()
+        if existing_stl:
+            raise HTTPException(
+                status_code=409,
+                detail=f"تم تسجيل التسوية لهذا الطلب بالفعل ({existing_stl['settlement_number']}) — يُمنع تكرار التسوية",
+            )
+
         fr = db.execute("SELECT * FROM financing_requests WHERE id = ?", (req_id,)).fetchone()
         if not fr:
             raise HTTPException(status_code=404, detail="طلب التمويل غير موجود")
+        if fr["status"] not in ("delivered", "funded", "in_execution"):
+            raise HTTPException(status_code=400, detail=f"لا يمكن تسوية طلب في حالة ({fr['status']}) — يجب أن يكون ممولاً/تم تسليمه")
 
         principal = float(fr["requested_amount"])
         total_cost = float(fr["total_order_cost"]) + float(fr["additional_expenses"])
@@ -553,4 +677,240 @@ def record_settlement(req_id: int, payload: SettlementCreate, admin: dict = Depe
         "net_balance": net_balance,
         "disclaimer": DISCLAIMER_AR,
         "message": "تم تسجيل التسوية التشغيلية النهائية بنجاح",
+    }
+
+
+@router.post("/requests/from-order/{order_id}", status_code=status.HTTP_201_CREATED)
+def create_financing_from_order(order_id: int, payload: FinancingFromOrderCreate, user: dict = Depends(get_current_user)):
+    if not payload.disclaimer_accepted:
+        raise HTTPException(status_code=400, detail="يجب الإقرار بطبيعة نظام التمويل التشغيلية قبل إنشاء الطلب")
+
+    with get_db() as db:
+        if payload.idempotency_key:
+            dup = db.execute(
+                "SELECT id, financing_number, status FROM financing_requests WHERE idempotency_key = ?",
+                (payload.idempotency_key.strip(),),
+            ).fetchone()
+            if dup:
+                return dict(dup) | {"duplicate_prevented": True, "message": "تم منع تكرار طلب التمويل"}
+
+        order = db.execute(
+            """
+            SELECT o.*, b.name AS buyer_name, b.verification_status AS buyer_ver,
+                   s.name AS supplier_name, s.verification_status AS supplier_ver
+            FROM orders o
+            JOIN organizations b ON b.id = o.buyer_org_id
+            JOIN organizations s ON s.id = o.seller_org_id
+            WHERE o.id = ?
+            """,
+            (order_id,),
+        ).fetchone()
+        if not order:
+            raise HTTPException(status_code=404, detail="الطلب غير موجود")
+        if not is_admin_user(user) and user.get("active_org_id") not in (order["buyer_org_id"], order["seller_org_id"]):
+            raise HTTPException(status_code=403, detail="غير مصرح لك بإنشاء تمويل لهذا الطلب")
+        if order["status"] in ("cancelled", "completed"):
+            raise HTTPException(status_code=400, detail="لا يمكن تمويل طلب ملغي أو مكتمل بالفعل")
+
+        total_cost = float(order["total_amount"])
+        combined_cost = total_cost + float(payload.additional_expenses)
+        exp_rev = float(payload.expected_revenue)
+        margin_pct = round(((exp_rev - combined_cost) / combined_cost) * 100, 2) if (exp_rev > 0 and combined_cost > 0) else 0.0
+        fin_num = _gen_code("FNQ")
+        initial_status = "submitted" if payload.submit_immediately else "draft"
+
+        cur = db.execute(
+            """
+            INSERT INTO financing_requests (
+                financing_number, order_id, requester_user_id, buyer_org_id, supplier_org_id,
+                buyer_name, supplier_name, product_details, quantity, unit, quotation_ref,
+                total_order_cost, additional_expenses, expected_revenue, expected_profit_margin_pct,
+                requested_amount, expected_execution_date, expected_delivery_date,
+                collection_notes, status, disclaimer_accepted, idempotency_key
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            """,
+            (
+                fin_num, order_id, user["id"], order["buyer_org_id"], order["seller_org_id"],
+                order["buyer_name"], order["supplier_name"], order["title"],
+                order["quantity"], order["unit"], payload.quotation_ref.strip(),
+                total_cost, payload.additional_expenses, exp_rev, margin_pct,
+                payload.requested_amount, payload.expected_execution_date.strip(),
+                payload.expected_delivery_date.strip(), payload.collection_notes.strip(),
+                initial_status, payload.idempotency_key.strip() if payload.idempotency_key else None,
+            ),
+        )
+        log_audit(db, user["id"], user.get("active_org_id"), "FINANCING_CREATED_FROM_ORDER", "financing_request", cur.lastrowid, f"{fin_num}:order={order_id}")
+
+    return {
+        "id": cur.lastrowid,
+        "financing_number": fin_num,
+        "order_number": order["order_number"],
+        "status": initial_status,
+        "total_order_cost": total_cost,
+        "expected_profit_margin_pct": margin_pct,
+        "buyer_verified": order["buyer_ver"] == "verified",
+        "supplier_verified": order["supplier_ver"] == "verified",
+        "disclaimer": DISCLAIMER_AR,
+        "message": "تم إنشاء طلب التمويل مباشرة من الطلب التجاري المؤهل",
+    }
+
+
+@router.get("/dashboard")
+def get_financing_dashboard(role_view: str | None = Query(default=None), user: dict = Depends(get_current_user)):
+    """Role-specific financing dashboard strictly separating projected vs actual values."""
+    with get_db() as db:
+        fin_prof = db.execute("SELECT * FROM financiers WHERE user_id = ?", (user["id"],)).fetchone()
+        active_org = user.get("active_org")
+
+        if role_view is None:
+            if is_admin_user(user):
+                role_view = "admin"
+            elif fin_prof or user.get("account_type") == "investor_financier":
+                role_view = "financier"
+            elif active_org and active_org["org_type"] in ("supplier", "factory"):
+                role_view = "supplier"
+            else:
+                role_view = "buyer"
+
+        if role_view == "admin" and not is_admin_user(user):
+            raise HTTPException(status_code=403, detail="لوحة تمويل الإدارة متاحة للمدير فقط")
+
+        if role_view == "admin":
+            proj = db.execute(
+                """
+                SELECT COUNT(*) AS total_requests,
+                       COALESCE(SUM(total_order_cost + additional_expenses), 0) AS projected_total_cost,
+                       COALESCE(SUM(expected_revenue), 0) AS projected_revenue,
+                       COALESCE(SUM(requested_amount), 0) AS total_requested_amount
+                FROM financing_requests WHERE status != 'rejected'
+                """
+            ).fetchone()
+            act = db.execute(
+                """
+                SELECT COALESCE(SUM(CASE WHEN tx_type = 'funding_recorded' THEN amount ELSE 0 END), 0) AS actual_funded,
+                       COALESCE(SUM(CASE WHEN tx_type = 'collection_recorded' THEN amount ELSE 0 END), 0) AS actual_collected
+                FROM financing_transactions
+                """
+            ).fetchone()
+            stl = db.execute(
+                """
+                SELECT COUNT(*) AS settled_count,
+                       COALESCE(SUM(gross_profit), 0) AS actual_gross_profit,
+                       COALESCE(SUM(platform_fee_amount), 0) AS actual_platform_fees
+                FROM settlements WHERE status = 'settled'
+                """
+            ).fetchone()
+            by_status = db.execute("SELECT status, COUNT(*) AS count FROM financing_requests GROUP BY status").fetchall()
+            return {
+                "role_view": "admin",
+                "disclaimer": DISCLAIMER_AR,
+                "projected": dict(proj),
+                "actual": dict(act) | dict(stl),
+                "by_status": {r["status"]: r["count"] for r in by_status},
+            }
+
+        if role_view == "financier":
+            fin_id = fin_prof["id"] if fin_prof else -1
+            opps_cnt = db.execute("SELECT COUNT(*) AS c FROM financing_requests WHERE status IN ('approved', 'under_review', 'submitted')").fetchone()["c"]
+            my_int = db.execute("SELECT COUNT(*) AS c FROM financing_interests WHERE financier_id = ?", (fin_id,)).fetchone()["c"]
+            deals = db.execute(
+                """
+                SELECT COUNT(*) AS funded_deals,
+                       COALESCE(SUM(requested_amount), 0) AS projected_exposure,
+                       COALESCE(SUM(expected_revenue - (total_order_cost + additional_expenses)), 0) AS projected_total_profit
+                FROM financing_requests WHERE financier_id = ?
+                """,
+                (fin_id,),
+            ).fetchone()
+            act_stl = db.execute(
+                """
+                SELECT COALESCE(SUM(s.financier_share_amount), 0) AS actual_financier_profit,
+                       COALESCE(SUM(s.principal_amount), 0) AS actual_settled_principal
+                FROM settlements s
+                JOIN financing_requests fr ON fr.id = s.financing_request_id
+                WHERE fr.financier_id = ? AND s.status = 'settled'
+                """,
+                (fin_id,),
+            ).fetchone()
+            return {
+                "role_view": "financier",
+                "disclaimer": DISCLAIMER_AR,
+                "financier_verified": bool(fin_prof and fin_prof["verification_status"] == "verified"),
+                "projected": {"eligible_opportunities": opps_cnt, "my_interests": my_int} | dict(deals),
+                "actual": dict(act_stl),
+            }
+
+        oid = user.get("active_org_id") or -1
+        if role_view == "supplier":
+            proj = db.execute(
+                """
+                SELECT COUNT(*) AS total_requests,
+                       COALESCE(SUM(total_order_cost), 0) AS projected_order_value,
+                       COALESCE(SUM(requested_amount), 0) AS projected_funding
+                FROM financing_requests WHERE supplier_org_id = ?
+                """,
+                (oid,),
+            ).fetchone()
+            act = db.execute(
+                """
+                SELECT COUNT(*) AS active_in_execution,
+                       COALESCE(SUM(collected_amount), 0) AS actual_collected
+                FROM financing_requests WHERE supplier_org_id = ? AND status IN ('funded', 'in_execution', 'delivered', 'settled', 'closed')
+                """,
+                (oid,),
+            ).fetchone()
+            return {"role_view": "supplier", "disclaimer": DISCLAIMER_AR, "projected": dict(proj), "actual": dict(act)}
+
+        # Buyer default
+        proj = db.execute(
+            """
+            SELECT COUNT(*) AS total_requests,
+                   COALESCE(SUM(total_order_cost + additional_expenses), 0) AS projected_total_cost,
+                   COALESCE(SUM(requested_amount), 0) AS projected_requested_funding,
+                   COALESCE(SUM(expected_revenue), 0) AS projected_revenue
+            FROM financing_requests WHERE requester_user_id = ? OR buyer_org_id = ?
+            """,
+            (user["id"], oid),
+        ).fetchone()
+        act = db.execute(
+            """
+            SELECT COUNT(*) AS funded_count,
+                   COALESCE(SUM(collected_amount), 0) AS actual_collected
+            FROM financing_requests
+            WHERE (requester_user_id = ? OR buyer_org_id = ?) AND status IN ('funded', 'in_execution', 'delivered', 'settled', 'closed')
+            """,
+            (user["id"], oid),
+        ).fetchone()
+        return {"role_view": "buyer", "disclaimer": DISCLAIMER_AR, "projected": dict(proj), "actual": dict(act)}
+
+
+@router.get("/requests/{req_id}/history")
+def get_financing_history(req_id: int, user: dict = Depends(get_current_user)):
+    with get_db() as db:
+        fr = db.execute("SELECT * FROM financing_requests WHERE id = ?", (req_id,)).fetchone()
+        if not fr:
+            raise HTTPException(status_code=404, detail="طلب التمويل غير موجود")
+
+        is_owner_or_admin = is_admin_user(user) or fr["requester_user_id"] == user["id"]
+        is_party_org = bool(user.get("active_org_id") and user.get("active_org_id") in (fr["buyer_org_id"], fr["supplier_org_id"]))
+        is_assigned_fin = False
+        if fr["financier_id"]:
+            f_row = db.execute("SELECT user_id FROM financiers WHERE id = ?", (fr["financier_id"],)).fetchone()
+            is_assigned_fin = bool(f_row and f_row["user_id"] == user["id"])
+        if not (is_owner_or_admin or is_party_org or is_assigned_fin):
+            raise HTTPException(status_code=403, detail="سجل المعاملات خاص بأطراف التمويل والإدارة فقط")
+
+        txs = db.execute(
+            "SELECT tx_number, tx_type, amount, reference_note, payment_channel, created_at FROM financing_transactions WHERE financing_request_id = ? ORDER BY id ASC",
+            (req_id,),
+        ).fetchall()
+        audits = db.execute(
+            "SELECT action, details, created_at FROM audit_logs WHERE entity_type = 'financing_request' AND entity_id = ? ORDER BY id ASC",
+            (req_id,),
+        ).fetchall()
+    return {
+        "financing_number": fr["financing_number"],
+        "transactions": [dict(t) for t in txs],
+        "audit_events": [dict(a) for a in audits],
     }

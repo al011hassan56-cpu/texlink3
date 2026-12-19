@@ -12,6 +12,7 @@ from app.models import (
 from app.routers.auth import _make_slug
 from app.security import assert_org_role, get_current_user, require_active_org
 from app.services.audit import log_audit, notify_user
+from app.services.common import is_expired
 
 router = APIRouter(prefix="/api/orgs", tags=["Organizations & RBAC"])
 
@@ -191,6 +192,9 @@ def accept_invitation(token: str, user: dict = Depends(get_current_user)):
         ).fetchone()
         if not inv:
             raise HTTPException(status_code=404, detail="الدعوة غير صالحة أو منتهية")
+        if is_expired(inv["expires_at"]):
+            db.execute("UPDATE organization_invitations SET status = 'expired' WHERE id = ?", (inv["id"],))
+            raise HTTPException(status_code=400, detail="انتهت صلاحية الدعوة، يرجى طلب دعوة جديدة")
         if inv["email"].lower() != user["email"].lower():
             raise HTTPException(status_code=403, detail="هذه الدعوة مخصصة لبريد إلكتروني آخر")
         existing = db.execute(
@@ -225,6 +229,12 @@ def add_catalog_item(payload: CatalogItemCreate, user: dict = Depends(require_ac
     org_id = user["active_org"]["org_id"]
     assert_org_role(user, org_id, ("owner", "manager", "operator"))
     with get_db() as db:
+        dup_sku = db.execute(
+            "SELECT id FROM catalog_items WHERE org_id = ? AND sku = ?",
+            (org_id, payload.sku.strip()),
+        ).fetchone()
+        if dup_sku:
+            raise HTTPException(status_code=409, detail="كود الصنف (SKU) مسجل بالفعل داخل هذه المنشأة")
         cur = db.execute(
             """
             INSERT INTO catalog_items (
