@@ -1,0 +1,44 @@
+# Git & VCS
+.git
+.gitignore
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# Databases, Backups & Runtime Uploads
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+backups/
+uploads/
+logs/
+*.log
+
+# Python Cache & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Tests & Local Docs / Editor Files
+tests/
+*.md
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+render.yaml
+Procfile
+.python-version

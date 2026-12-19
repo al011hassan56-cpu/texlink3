@@ -25,9 +25,13 @@ def _load_dotenv(env_path: Path) -> None:
 _load_dotenv(BASE_DIR / ".env")
 
 
+_IS_VERCEL = os.getenv("VERCEL") == "1"
+_DEFAULT_DATA_DIR = Path("/tmp") if _IS_VERCEL else BASE_DIR
+
+
 class Settings:
     ENV: str = os.getenv("TEXLINK_ENV", "development")
-    DB_PATH: str = os.getenv("TEXLINK_DB_PATH", str(BASE_DIR / "texlink.db"))
+    DB_PATH: str = os.getenv("TEXLINK_DB_PATH", str(_DEFAULT_DATA_DIR / "texlink.db"))
     SECRET_KEY: str = os.getenv("TEXLINK_SECRET_KEY") or secrets.token_hex(32)
     TOKEN_EXPIRE_MINUTES: int = int(os.getenv("TEXLINK_TOKEN_EXPIRE_MINUTES", "1440"))
     PLATFORM_FEE_RATE: float = float(os.getenv("TEXLINK_PLATFORM_FEE_RATE", "0.025"))
@@ -40,9 +44,11 @@ class Settings:
         for o in os.getenv("TEXLINK_ALLOWED_ORIGINS", "*").split(",")
         if o.strip()
     ]
+    ALLOWED_ORIGIN_REGEX: str = os.getenv("TEXLINK_ALLOWED_ORIGIN_REGEX", "").strip()
+    ALLOW_HF_IFRAME: bool = os.getenv("TEXLINK_ALLOW_HF_IFRAME", "false").lower() == "true"
     AUTO_SEED: bool = os.getenv("TEXLINK_AUTO_SEED", "true").lower() == "true"
-    UPLOAD_DIR: Path = Path(os.getenv("TEXLINK_UPLOAD_DIR", str(BASE_DIR / "uploads")))
-    BACKUP_DIR: Path = Path(os.getenv("TEXLINK_BACKUP_DIR", str(BASE_DIR / "backups")))
+    UPLOAD_DIR: Path = Path(os.getenv("TEXLINK_UPLOAD_DIR", str(_DEFAULT_DATA_DIR / ("texlink_uploads" if _IS_VERCEL else "uploads"))))
+    BACKUP_DIR: Path = Path(os.getenv("TEXLINK_BACKUP_DIR", str(_DEFAULT_DATA_DIR / ("texlink_backups" if _IS_VERCEL else "backups"))))
     MAX_UPLOAD_BYTES: int = int(os.getenv("TEXLINK_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
     DEBUG_RETURN_AUTH_TOKENS: bool = (
         os.getenv("TEXLINK_DEBUG_RETURN_TOKENS", "false").lower() == "true"

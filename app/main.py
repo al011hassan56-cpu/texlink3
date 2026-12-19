@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import uuid
 from collections import defaultdict, deque
@@ -57,12 +58,28 @@ app = FastAPI(
 )
 
 _is_prod = settings.ENV.lower() == "production"
-_cors_origins = [o for o in settings.ALLOWED_ORIGINS if not (_is_prod and o == "*")]
-_allow_creds = not ("*" in _cors_origins)
+_exact_origins: list[str] = []
+_wildcard_regex_parts: list[str] = []
+for _o in settings.ALLOWED_ORIGINS:
+    if _o == "*":
+        if not _is_prod:
+            _exact_origins.append("*")
+    elif "*" in _o:
+        # Convert patterns like https://*.hf.space safely to allow_origin_regex
+        _wildcard_regex_parts.append(re.escape(_o).replace(r"\*", r"[a-zA-Z0-9-]+"))
+    else:
+        _exact_origins.append(_o)
+
+if settings.ALLOWED_ORIGIN_REGEX:
+    _wildcard_regex_parts.append(settings.ALLOWED_ORIGIN_REGEX)
+
+_cors_regex = f"^({'|'.join(_wildcard_regex_parts)})$" if _wildcard_regex_parts else None
+_allow_creds = not ("*" in _exact_origins)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins or (["*"] if not _is_prod else []),
+    allow_origins=_exact_origins or (["*"] if (not _is_prod and not _cors_regex) else []),
+    allow_origin_regex=_cors_regex,
     allow_credentials=_allow_creds,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -105,7 +122,10 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Request-ID"] = req_id
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+    if settings.ALLOW_HF_IFRAME:
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'self' https://huggingface.co https://*.hf.space"
+    else:
+        response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     if _is_prod:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
