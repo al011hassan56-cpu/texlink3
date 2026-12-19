@@ -34,7 +34,7 @@ class Settings:
     DEFAULT_AFFILIATE_RATE: float = float(os.getenv("TEXLINK_DEFAULT_AFFILIATE_RATE", "0.03"))
     CURRENCY: str = os.getenv("TEXLINK_CURRENCY", "EGP")
     HOST: str = os.getenv("TEXLINK_HOST", "0.0.0.0")
-    PORT: int = int(os.getenv("TEXLINK_PORT", "8000"))
+    PORT: int = int(os.getenv("PORT") or os.getenv("TEXLINK_PORT", "8000"))
     ALLOWED_ORIGINS: list[str] = [
         o.strip()
         for o in os.getenv("TEXLINK_ALLOWED_ORIGINS", "*").split(",")

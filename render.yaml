@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: texlink-3
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --workers 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: TEXLINK_ENV
+        value: production
+      - key: TEXLINK_SECRET_KEY
+        generateValue: true
+      - key: TEXLINK_DB_PATH
+        value: /tmp/texlink.db
+      - key: TEXLINK_UPLOAD_DIR
+        value: /tmp/texlink_uploads
+      - key: TEXLINK_BACKUP_DIR
+        value: /tmp/texlink_backups
+      - key: TEXLINK_AUTO_SEED
+        value: "false"
+      - key: TEXLINK_DEBUG_RETURN_TOKENS
+        value: "false"
+      - key: TEXLINK_RATE_LIMIT_ENABLED
+        value: "true"
+      - key: TEXLINK_ALLOWED_ORIGINS
+        sync: false
+      - key: TEXLINK_CURRENCY
+        value: EGP
+      - key: TEXLINK_PLATFORM_FEE_RATE
+        value: "0.025"
