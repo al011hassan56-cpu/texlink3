@@ -1,0 +1,82 @@
+# ============================================
+# TEXLINK 3.0 — .gitignore (Security & Clean Repo)
+# ============================================
+
+# --- Secrets & Environment Files ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# --- Databases & Backups ---
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+texlink.db
+backups/
+
+# --- User Uploads & Runtime Files ---
+uploads/
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.bak
+
+# --- Python Cache & Build Artifacts ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# --- Virtual Environments ---
+.venv/
+venv/
+env/
+ENV/
+venv.bak/
+env.bak/
+
+# --- Testing & Coverage ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# --- IDE / Editor Settings ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- OS Generated Files ---
+.DS_Store
+Thumbs.db
+desktop.ini
