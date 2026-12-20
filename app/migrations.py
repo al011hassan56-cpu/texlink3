@@ -177,6 +177,197 @@ def _mig_006_affiliate_campaigns_and_community_profiles(conn: sqlite3.Connection
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_referrals_unique_order ON referrals(order_id) WHERE order_id IS NOT NULL")
 
 
+def _mig_007_texlink2_enhancements(conn: sqlite3.Connection) -> None:
+    # 1. Saved products, saved businesses, recently viewed
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS saved_products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            catalog_item_id INTEGER NOT NULL REFERENCES catalog_items(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(user_id, catalog_item_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS saved_businesses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(user_id, org_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS recently_viewed_products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            catalog_item_id INTEGER NOT NULL REFERENCES catalog_items(id) ON DELETE CASCADE,
+            viewed_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(user_id, catalog_item_id)
+        )
+        """
+    )
+
+    # 2. Wholesale price tiers & quotation negotiations
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS product_price_tiers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            catalog_item_id INTEGER NOT NULL REFERENCES catalog_items(id) ON DELETE CASCADE,
+            min_qty REAL NOT NULL CHECK(min_qty > 0),
+            max_qty REAL,
+            unit_price REAL NOT NULL CHECK(unit_price > 0),
+            currency TEXT NOT NULL DEFAULT 'EGP',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS quotation_negotiations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            quotation_id INTEGER NOT NULL REFERENCES quotations(id) ON DELETE CASCADE,
+            sender_org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            sender_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            proposed_unit_price REAL NOT NULL CHECK(proposed_unit_price > 0),
+            proposed_lead_time_days INTEGER,
+            message TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'accepted', 'rejected', 'countered')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    if not _col_exists(conn, "quotations", "expires_at"):
+        conn.execute("ALTER TABLE quotations ADD COLUMN expires_at TEXT")
+
+    # 3. Enhanced Manufacturing (CMT / FOB specs)
+    if not _col_exists(conn, "manufacturing_requests", "service_mode"):
+        conn.execute("ALTER TABLE manufacturing_requests ADD COLUMN service_mode TEXT NOT NULL DEFAULT 'CMT'")
+    if not _col_exists(conn, "manufacturing_requests", "colors_spec"):
+        conn.execute("ALTER TABLE manufacturing_requests ADD COLUMN colors_spec TEXT DEFAULT ''")
+    if not _col_exists(conn, "manufacturing_requests", "sizes_spec"):
+        conn.execute("ALTER TABLE manufacturing_requests ADD COLUMN sizes_spec TEXT DEFAULT ''")
+    if not _col_exists(conn, "manufacturing_requests", "target_delivery_date"):
+        conn.execute("ALTER TABLE manufacturing_requests ADD COLUMN target_delivery_date TEXT DEFAULT ''")
+
+    # 4. Formal company verification requests
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS verification_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            submitted_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            document_ids_json TEXT NOT NULL DEFAULT '[]',
+            notes TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'under_review', 'approved', 'rejected')),
+            reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            review_notes TEXT DEFAULT '',
+            reviewed_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 5. Order-specific messages & notification preferences
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS order_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+            sender_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            sender_org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            message TEXT NOT NULL,
+            attachment_document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS notification_preferences (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            email_enabled INTEGER NOT NULL DEFAULT 1,
+            order_updates INTEGER NOT NULL DEFAULT 1,
+            quote_updates INTEGER NOT NULL DEFAULT 1,
+            inquiry_updates INTEGER NOT NULL DEFAULT 1,
+            message_updates INTEGER NOT NULL DEFAULT 1,
+            whatsapp_enabled INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 6. Monetization foundation (DISABLED billing by default — zero automatic charges!)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS subscription_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL UNIQUE,
+            name_ar TEXT NOT NULL,
+            monthly_price_egp REAL NOT NULL DEFAULT 0 CHECK(monthly_price_egp >= 0),
+            max_products INTEGER NOT NULL DEFAULT 10,
+            featured_slots INTEGER NOT NULL DEFAULT 0,
+            commission_rate REAL NOT NULL DEFAULT 0.025,
+            features_json TEXT NOT NULL DEFAULT '[]',
+            is_active INTEGER NOT NULL DEFAULT 1,
+            billing_enabled INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS company_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            plan_code TEXT NOT NULL REFERENCES subscription_plans(code),
+            status TEXT NOT NULL DEFAULT 'inactive' CHECK(status IN ('inactive', 'trial', 'active', 'expired', 'cancelled')),
+            starts_at TEXT DEFAULT '',
+            ends_at TEXT DEFAULT '',
+            billing_enabled INTEGER NOT NULL DEFAULT 0,
+            notes TEXT DEFAULT '',
+            updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id)
+        )
+        """
+    )
+
+    # Indexes
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_saved_prod_user ON saved_products(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_saved_biz_user ON saved_businesses(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_recent_prod_user ON recently_viewed_products(user_id, viewed_at)",
+        "CREATE INDEX IF NOT EXISTS idx_price_tiers_item ON product_price_tiers(catalog_item_id, min_qty)",
+        "CREATE INDEX IF NOT EXISTS idx_quote_neg_qid ON quotation_negotiations(quotation_id)",
+        "CREATE INDEX IF NOT EXISTS idx_ver_req_org ON verification_requests(org_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_ord_msg_order ON order_messages(order_id, created_at)",
+    ):
+        conn.execute(stmt)
+
+    # Seed template monetization plans with billing_enabled=0 (no automatic charges)
+    seed_plans = [
+        ("starter", "الباقة الأساسية (مجانية)", 0, 15, 0, 0.025, '["ملف شركة أساسي","عرض حتى 15 منتج","استقبال طلبات التعاون"]'),
+        ("business", "باقة الأعمال (غير مفعّلة للفوترة)", 0, 100, 3, 0.02, '["شارة تميز بعد المراجعة","أولوية في البحث","حتى 100 منتج"]'),
+        ("enterprise", "الباقة المؤسسية (غير مفعّلة للفوترة)", 0, 1000, 10, 0.015, '["إدارة حساب مخصصة","تقارير تحليلية متقدمة","ظهور مميز"]'),
+    ]
+    for code, name_ar, price, max_p, slots, comm, feats in seed_plans:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO subscription_plans
+                (code, name_ar, monthly_price_egp, max_products, featured_slots, commission_rate, features_json, is_active, billing_enabled)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)
+            """,
+            (code, name_ar, price, max_p, slots, comm, feats),
+        )
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("001", "add_user_token_version", _mig_001_user_token_version),
     ("002", "add_fk_and_query_indexes", _mig_002_fk_and_query_indexes),
@@ -184,6 +375,7 @@ MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("004", "add_cart_and_order_reasons", _mig_004_cart_and_order_reasons),
     ("005", "add_financing_uniqueness_and_agreement_fields", _mig_005_financing_uniqueness),
     ("006", "add_affiliate_campaigns_and_member_profiles", _mig_006_affiliate_campaigns_and_community_profiles),
+    ("007", "add_texlink2_enhancements", _mig_007_texlink2_enhancements),
 ]
 
 

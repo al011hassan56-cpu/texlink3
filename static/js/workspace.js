@@ -71,6 +71,7 @@ window.Workspace = {
     }
 
     items.push(
+      { id: 'texlink2', label: 'مزايا TEXLINK 2.0 المتقدمة', group: 'التطويرات' },
       { id: 'organization', label: 'المنشأة والفريق', group: 'الحساب' },
       { id: 'notifications', label: 'الإشعارات', group: 'الحساب' },
       { id: 'profile', label: 'الملف الشخصي', group: 'الحساب' },
@@ -155,6 +156,7 @@ window.Workspace = {
       else if (tab === 'digital') await TexlinkModules.viewDigital(box);
       else if (tab === 'affiliate') await TexlinkModules.viewAffiliate(box);
       else if (tab === 'community') await TexlinkModules.viewCommunity(box);
+      else if (tab === 'texlink2') await TexlinkV2.render(box);
       else if (tab === 'service_requests') await this.viewServiceRequests(box);
       else if (tab === 'contracts') await this.viewContracts(box);
       else if (tab === 'internal_tasks') await this.viewInternalTasks(box);

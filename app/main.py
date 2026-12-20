@@ -35,6 +35,7 @@ from app.routers import (
     organizations,
     procurement,
     public,
+    texlink2,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -180,6 +181,7 @@ app.include_router(notifications.router)
 app.include_router(admin.router)
 app.include_router(admin_ext.router)
 app.include_router(admin_bi.router)
+app.include_router(texlink2.router)
 
 
 @app.get("/api/health")
