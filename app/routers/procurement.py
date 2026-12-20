@@ -299,9 +299,9 @@ def submit_quotation(rfq_id: int, payload: QuotationCreate, user: dict = Depends
             """
             INSERT INTO quotations (
                 quote_number, rfq_id, supplier_org_id, submitted_by,
-                unit_price, total_price, moq, lead_time_days, payment_terms, notes
+                unit_price, total_price, moq, lead_time_days, payment_terms, notes, expires_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 quote_number,
@@ -314,6 +314,7 @@ def submit_quotation(rfq_id: int, payload: QuotationCreate, user: dict = Depends
                 payload.lead_time_days,
                 payload.payment_terms,
                 payload.notes,
+                payload.expires_at,
             ),
         )
         quote_id = cur.lastrowid
@@ -382,6 +383,22 @@ def award_quotation(rfq_id: int, quote_id: int, user: dict = Depends(require_act
         quote = db.execute("SELECT * FROM quotations WHERE id = ? AND rfq_id = ?", (quote_id, rfq_id)).fetchone()
         if not quote:
             raise HTTPException(status_code=404, detail="عرض السعر غير موجود لهذا الطلب")
+
+        exp_raw = (quote["expires_at"] or "").strip() if "expires_at" in quote.keys() else ""
+        if exp_raw:
+            try:
+                norm = exp_raw.replace("Z", "+00:00")
+                exp_dt = datetime.fromisoformat(norm)
+                if exp_dt.tzinfo is None:
+                    # Treat date-only strings (YYYY-MM-DD) as end of that day UTC
+                    if len(exp_raw) == 10:
+                        exp_dt = exp_dt.replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
+                    else:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                if exp_dt < datetime.now(timezone.utc):
+                    raise HTTPException(status_code=400, detail="انتهت صلاحية عرض السعر ولا يمكن ترسيته")
+            except ValueError:
+                pass
 
         # Update RFQ and Quotations
         db.execute(

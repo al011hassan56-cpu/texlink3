@@ -204,3 +204,29 @@ class TestTexlink2Enhancements(unittest.TestCase):
         self.assertEqual(mr["colors_spec"], "أسود، رمادي")
         self.assertEqual(mr["sizes_spec"], "M, L, XL")
         self.assertEqual(mr["target_delivery_date"], "2027-02-01")
+
+    def test_05_quotation_expiry_enforced_on_award(self):
+        buyer_tok = self._login("buyer@texlink.eg")
+        sup_tok = self._login("supplier@texlink.eg")
+        rfq_r = self.client.post(
+            "/api/procurement/rfqs",
+            json={
+                "title": "Expiry Guard RFQ",
+                "category": "fabrics",
+                "specifications": "قطن 100% عالي الجودة",
+                "quantity": 50,
+                "deadline_date": "2027-03-01",
+            },
+            headers=self._h(buyer_tok),
+        )
+        self.assertEqual(rfq_r.status_code, 201, rfq_r.text)
+        rfq_id = rfq_r.json()["id"]
+        q_r = self.client.post(
+            f"/api/procurement/rfqs/{rfq_id}/quotations",
+            json={"unit_price": 120, "lead_time_days": 7, "expires_at": "2020-01-01"},
+            headers=self._h(sup_tok),
+        )
+        self.assertEqual(q_r.status_code, 201, q_r.text)
+        qid = q_r.json()["id"]
+        award_r = self.client.post(f"/api/procurement/rfqs/{rfq_id}/award/{qid}", headers=self._h(buyer_tok))
+        self.assertEqual(award_r.status_code, 400, award_r.text)

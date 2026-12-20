@@ -210,6 +210,7 @@ class QuotationCreate(BaseModel):
     lead_time_days: int = Field(..., ge=1, le=365)
     payment_terms: str = Field(default="تحويل بنكي 50% مقدم و50% عند التسليم", max_length=250)
     notes: str = Field(default="", max_length=1000)
+    expires_at: Optional[str] = None
 
 
 # --- Manufacturing ---

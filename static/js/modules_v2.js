@@ -498,7 +498,7 @@ window.TexlinkV2 = {
                 <strong>${UI.esc(q.quote_number || `عرض #${q.id}`)} — ${UI.esc(q.supplier_name || '')}</strong>
                 <span class="badge badge-gold">${UI.fmtMoney(q.unit_price)} / وحدة</span>
               </div>
-              <div style="font-size:12px;color:#64748b;margin:4px 0;">الإجمالي: ${UI.fmtMoney(q.total_price)} • مدة التنفيذ: ${q.lead_time_days || '-'} يوم</div>
+              <div style="font-size:12px;color:#64748b;margin:4px 0;">الإجمالي: ${UI.fmtMoney(q.total_price)} • مدة التنفيذ: ${q.lead_time_days || '-'} يوم ${q.expires_at ? `• صالح حتى: ${UI.esc(q.expires_at)}` : ''}</div>
               <button type="button" class="btn btn-outline btn-sm" onclick="TexlinkV2.openQuoteThread(${q.id})">فتح سجل التفاوض</button>
             </div>
           </div>`
@@ -842,9 +842,11 @@ window.TexlinkV2 = {
 
   // ======================== 6. MONETIZATION FOUNDATION (DISABLED) ========================
   async viewMonetization(sub) {
-    const [plansRes, mine] = await Promise.all([
+    const isAdmin = App.user && App.user.platform_role === 'admin';
+    const [plansRes, mine, orgs] = await Promise.all([
       TexlinkAPI.get('/api/v2/monetization/plans'),
       TexlinkAPI.get('/api/v2/monetization/subscription/mine').catch(() => ({ subscription: null, billing_active: false })),
+      isAdmin ? TexlinkAPI.get('/api/public/directory').catch(() => []) : Promise.resolve([]),
     ]);
     const plans = plansRes.plans || [];
     sub.innerHTML = `
@@ -869,7 +871,7 @@ window.TexlinkV2 = {
           )
           .join('')}
       </div>
-      <div class="panel">
+      <div class="panel" style="margin-bottom:${isAdmin ? '16px' : '0'};">
         <div class="panel-header"><span class="panel-title">حالة باقة المنشأة الحالية</span></div>
         <div class="panel-body">
           ${
@@ -879,6 +881,49 @@ window.TexlinkV2 = {
           }
         </div>
       </div>
+      ${
+        isAdmin && orgs.length
+          ? `<div class="panel">
+               <div class="panel-header"><span class="panel-title">إدارة وتعيين قوالب الباقات للشركات (للإدارة فقط — بدون فوترة)</span></div>
+               <div class="panel-body">
+                 <form id="v2-sub-assign-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end;">
+                   <div><label class="label">الشركة</label><select class="input" name="org_id">${orgs.map((o) => `<option value="${o.id}">${UI.esc(o.name)}</option>`).join('')}</select></div>
+                   <div><label class="label">الباقة</label><select class="input" name="plan_code">${plans.map((p) => `<option value="${UI.esc(p.code)}">${UI.esc(p.name_ar)}</option>`).join('')}</select></div>
+                   <div><label class="label">الحالة</label>
+                     <select class="input" name="status">
+                       <option value="inactive">غير مفعّل</option>
+                       <option value="trial">تجريبي</option>
+                       <option value="active">نشط (بدون خصم)</option>
+                       <option value="expired">منتهي</option>
+                       <option value="cancelled">ملغي</option>
+                     </select>
+                   </div>
+                   <div><label class="label">تاريخ الانتهاء (اختياري)</label><input class="input" type="date" name="ends_at" /></div>
+                   <div><label class="label">ملاحظات</label><input class="input" name="notes" placeholder="بدون فوترة تلقائية..." /></div>
+                   <button type="submit" class="btn btn-dark btn-sm">حفظ الإعداد</button>
+                 </form>
+               </div>
+             </div>`
+          : ''
+      }
     `;
+    const af = document.getElementById('v2-sub-assign-form');
+    if (af) {
+      af.onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await TexlinkAPI.put(`/api/v2/monetization/admin/subscriptions/${fd.get('org_id')}`, {
+            plan_code: fd.get('plan_code'),
+            status: fd.get('status'),
+            ends_at: fd.get('ends_at') || '',
+            notes: fd.get('notes') || '',
+          });
+          UI.toast('تم حفظ قالب الباقة للشركة (الفوترة التلقائية معطّلة)');
+        } catch (err) {
+          UI.toast(err.message, true);
+        }
+      };
+    }
   },
 };
