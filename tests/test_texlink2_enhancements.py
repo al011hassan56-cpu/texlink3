@@ -178,3 +178,29 @@ class TestTexlink2Enhancements(unittest.TestCase):
         sub = self.client.get("/api/v2/monetization/subscription/mine", headers=self._h(buyer_tok)).json()
         self.assertEqual(sub["subscription"]["plan_code"], "business")
         self.assertFalse(sub["billing_active"])
+
+    def test_04_manufacturing_cmt_fob_specs_persisted(self):
+        buyer_tok = self._login("buyer@texlink.eg")
+        res = self.client.post(
+            "/api/manufacturing/requests",
+            json={
+                "title": "تشغيل هوديز CMT",
+                "garment_type": "هودي",
+                "fabric_spec": "ميلتون قطن 360 GSM من العميل",
+                "quantity": 250,
+                "service_mode": "CMT",
+                "colors_spec": "أسود، رمادي",
+                "sizes_spec": "M, L, XL",
+                "target_delivery_date": "2027-02-01",
+            },
+            headers=self._h(buyer_tok),
+        )
+        self.assertEqual(res.status_code, 201, res.text)
+        req_id = res.json()["id"]
+        det = self.client.get(f"/api/manufacturing/requests/{req_id}/details", headers=self._h(buyer_tok))
+        self.assertEqual(det.status_code, 200)
+        mr = det.json()["request"]
+        self.assertEqual(mr["service_mode"], "CMT")
+        self.assertEqual(mr["colors_spec"], "أسود، رمادي")
+        self.assertEqual(mr["sizes_spec"], "M, L, XL")
+        self.assertEqual(mr["target_delivery_date"], "2027-02-01")

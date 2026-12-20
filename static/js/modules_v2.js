@@ -753,6 +753,31 @@ window.TexlinkV2 = {
     }
   },
 
+  async openOrderChatModal(orderId) {
+    UI.openModal(`محادثة الطلب #${orderId}`, `
+      <div id="v2-msg-list" style="max-height:320px;overflow-y:auto;margin-bottom:12px;">${UI.loading('جاري تحميل الرسائل...')}</div>
+      <form id="v2-modal-msg-form" style="display:flex;gap:8px;">
+        <input class="input" name="message" placeholder="اكتب رسالتك داخل الطلب..." required style="flex:1;" />
+        <button type="submit" class="btn btn-primary btn-sm">إرسال</button>
+      </form>
+    `);
+    await this.loadOrderMessages(orderId);
+    const form = document.getElementById('v2-modal-msg-form');
+    if (form) {
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await TexlinkAPI.post(`/api/v2/communication/orders/${orderId}/messages`, { message: fd.get('message') });
+          e.target.reset();
+          await this.loadOrderMessages(orderId);
+        } catch (err) {
+          UI.toast(err.message, true);
+        }
+      };
+    }
+  },
+
   // ======================== 5. NOTIFICATION PREFS & WHATSAPP STATUS ========================
   async viewPreferences(sub) {
     const [prefs, wa] = await Promise.all([

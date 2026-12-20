@@ -163,9 +163,10 @@ def create_manufacturing_request(payload: ManufacturingRequestCreate, user: dict
                 mfg_number, client_org_id, factory_org_id, created_by,
                 title, garment_type, fabric_spec, quantity,
                 target_price_per_unit, sample_required, sample_status,
-                production_stage, due_date, notes
+                production_stage, due_date, notes,
+                service_mode, colors_spec, sizes_spec, target_delivery_date
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 mfg_number,
@@ -182,6 +183,10 @@ def create_manufacturing_request(payload: ManufacturingRequestCreate, user: dict
                 stage,
                 payload.due_date,
                 payload.notes,
+                payload.service_mode,
+                payload.colors_spec.strip(),
+                payload.sizes_spec.strip(),
+                payload.target_delivery_date or payload.due_date,
             ),
         )
         req_id = cur.lastrowid

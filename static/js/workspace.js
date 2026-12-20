@@ -710,12 +710,13 @@ window.Workspace = {
         <div class="panel-header"><span class="panel-title">أوامر التصنيع (${reqs.length})</span></div>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>الكود</th><th>الطلب</th><th>العميل</th><th>المصنع المنفذ</th><th>الكمية</th><th>العينة</th><th>التقدم</th><th>إدارة</th></tr></thead>
+            <thead><tr><th>الكود</th><th>الطلب</th><th>النظام</th><th>العميل</th><th>المصنع المنفذ</th><th>الكمية</th><th>العينة</th><th>التقدم</th><th>إدارة</th></tr></thead>
             <tbody>
               ${reqs.length ? reqs.map((m) => `
                 <tr>
                   <td><strong>${UI.esc(m.mfg_number)}</strong></td>
                   <td>${UI.esc(m.title)}</td>
+                  <td><span class="badge badge-gold">${UI.esc(m.service_mode || 'FOB')}</span></td>
                   <td>${UI.esc(m.client_name)}</td>
                   <td>${UI.esc(m.factory_name || 'غير مسند')}</td>
                   <td>${m.quantity} قطعة</td>
@@ -723,7 +724,7 @@ window.Workspace = {
                   <td>${UI.statusBadge(m.production_stage)} (${m.progress_pct}%)</td>
                   <td><button class="btn btn-dark btn-sm" onclick="Workspace.openMfgModal(${m.id})">إدارة التنفيذ</button></td>
                 </tr>
-              `).join('') : `<tr><td colspan="8"><div class="empty-state">لا توجد أوامر تصنيع</div></td></tr>`}
+              `).join('') : `<tr><td colspan="9"><div class="empty-state">لا توجد أوامر تصنيع</div></td></tr>`}
             </tbody>
           </table>
         </div>
@@ -758,10 +759,18 @@ window.Workspace = {
       <form id="new-mfg-form">
         <div class="form-field"><label>عنوان الطلب</label><input class="input" name="title" required /></div>
         <div class="form-grid">
+          <div class="form-field"><label>نظام التصنيع</label>
+            <select class="input" name="service_mode">
+              <option value="FOB">FOB (شامل الخامة والتصنيع)</option>
+              <option value="CMT">CMT (تشغيل فقط — الخامة من العميل)</option>
+            </select>
+          </div>
           <div class="form-field"><label>نوع المنتج</label><input class="input" name="garment_type" value="هوديز" required /></div>
           <div class="form-field"><label>الكمية (قطعة)</label><input class="input" type="number" name="quantity" value="300" required /></div>
           <div class="form-field"><label>السعر المستهدف للقطعة</label><input class="input" type="number" step="0.01" name="target_price_per_unit" /></div>
           <div class="form-field"><label>تاريخ التسليم المطلوب</label><input class="input" type="date" name="due_date" value="2027-01-15" /></div>
+          <div class="form-field"><label>الألوان المطلوبة</label><input class="input" name="colors_spec" placeholder="مثال: أسود، بيج، كحلي" /></div>
+          <div class="form-field"><label>المقاسات المطلوبة</label><input class="input" name="sizes_spec" placeholder="مثال: S, M, L, XL" /></div>
         </div>
         <div class="form-field"><label>مواصفات القماش والخامات</label><textarea class="input" rows="2" name="fabric_spec" required></textarea></div>
         <button class="btn btn-primary" type="submit">حفظ أمر التصنيع</button>
@@ -771,6 +780,7 @@ window.Workspace = {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target).entries());
       fd.quantity = Number(fd.quantity);
+      fd.target_delivery_date = fd.due_date || null;
       if (fd.target_price_per_unit) fd.target_price_per_unit = Number(fd.target_price_per_unit);
       else delete fd.target_price_per_unit;
       try {
@@ -816,7 +826,10 @@ window.Workspace = {
     const isClient = App.user.active_org_id === r.client_org_id;
 
     UI.openModal(`إدارة التصنيع: ${r.mfg_number}`, `
-      <p style="margin-bottom:10px;"><strong>${UI.esc(r.title)}</strong> (${r.quantity} قطعة)</p>
+      <p style="margin-bottom:10px;"><strong>${UI.esc(r.title)}</strong> (${r.quantity} قطعة) — <span class="badge badge-gold">${UI.esc(r.service_mode || 'FOB')}</span></p>
+      <p style="margin-bottom:8px;font-size:13px;color:var(--text-muted);">
+        الألوان: ${UI.esc(r.colors_spec || '-')} | المقاسات: ${UI.esc(r.sizes_spec || '-')} | التسليم المستهدف: ${UI.esc(r.target_delivery_date || r.due_date || '-')}
+      </p>
       <p style="margin-bottom:14px;">المرحلة: ${UI.statusBadge(r.production_stage)} (${r.progress_pct}%) | العينة: ${UI.statusBadge(r.sample_status)}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
         ${isFactory && !r.factory_org_id ? `<button class="btn btn-primary btn-sm" onclick="Workspace.assignMfgToMe(${r.id})">قبول وإسناد الطلب</button>` : ''}
@@ -1026,6 +1039,7 @@ window.Workspace = {
         <strong>${UI.esc(o.title)}</strong> | الإجمالي: <strong>${UI.fmtMoney(o.total_amount)}</strong> | الحالة: ${UI.statusBadge(o.status)}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+        <button class="btn btn-outline btn-sm" onclick="TexlinkV2.openOrderChatModal(${o.id})">محادثة الطلب (رسائل مباشرة)</button>
         ${o.status === 'confirmed' ? `<button class="btn btn-dark btn-sm" onclick="Workspace.setOrderStatus(${o.id}, 'in_production')">بدء التشغيل</button>` : ''}
         ${isBuyer && ['shipped', 'delivered'].includes(o.status) ? `<button class="btn btn-primary btn-sm" onclick="Workspace.confirmDelivery(${o.id})">تأكيد الاستلام</button>` : ''}
         ${isCarrier && d.shipment && d.shipment.status !== 'delivered' ? `<button class="btn btn-primary btn-sm" onclick="Workspace.markShipDelivered(${o.id})">تسجيل تم التسليم</button>` : ''}

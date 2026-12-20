@@ -235,6 +235,10 @@ class ManufacturingRequestCreate(BaseModel):
     sample_required: bool = True
     due_date: Optional[str] = None
     notes: str = ""
+    service_mode: Literal["CMT", "FOB"] = "FOB"
+    colors_spec: str = Field(default="", max_length=300)
+    sizes_spec: str = Field(default="", max_length=300)
+    target_delivery_date: Optional[str] = None
 
 
 class SampleSubmitRequest(BaseModel):

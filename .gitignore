@@ -21,6 +21,8 @@
 *.sqlite3
 texlink.db
 backups/
+exports/
+postgres_data.sql
 
 # --- User Uploads & Runtime Files ---
 uploads/
