@@ -1,102 +1,144 @@
-// TEXLINK 3.0 — Institutional Business Portal (Public Website)
+// TEXLINK 3.0 — Institutional Business Portal (Enterprise B2B SaaS UI)
 window.PublicViews = {
   currentPage: 'home',
   preselectedUnit: 'procurement_sourcing',
+  // Update with official WhatsApp business number (country code + number, no +)
+  whatsappNumber: '201000000000',
 
-  pages: [
-    { id: 'home', label: 'الرئيسية' },
-    { id: 'about', label: 'عن TEXLINK' },
-    { id: 'services', label: 'خدماتنا' },
-    { id: 'request-service', label: 'اطلب خدمة' },
-    { id: 'manufacturing-ops', label: 'إدارة التصنيع' },
-    { id: 'procurement-sourcing', label: 'التوريد والمشتريات' },
-    { id: 'wholesale-distribution', label: 'التجارة والتوزيع' },
-    { id: 'private-label', label: 'البراندات الخاصة' },
-    { id: 'business-development', label: 'الشراكات التجارية' },
-    { id: 'contact', label: 'تواصل معنا' },
+  serviceUnitsOrder: [
+    'manufacturing_ops',
+    'procurement_sourcing',
+    'wholesale_distribution',
+    'private_label',
+    'business_development',
   ],
 
   unitMeta: {
-    procurement_sourcing: {
-      title: 'التوريد والمشتريات (Procurement & Sourcing)',
-      subtitle: 'تأمين الخامات والأقمشة ومستلزمات الإنتاج بإدارة كاملة من فريق المشتريات المؤسسي.',
-      sla: 'عرض تجاري مفصل خلال 48 ساعة عمل',
-      scope: [
-        'دراسة المواصفات الفنية للأقمشة (التركيب، الجرام، العرض، معدل الفرد).',
-        'جمع عروض الأسعار من شبكة الموردين المعتمدين داخلياً والمقارنة الفنية والمالية.',
-        'التفاوض التجاري وتثبيت شروط التوريد والحد الأدنى للطلب (MOQ).',
-        'الإشراف على الفحص قبل الاستلام وجدولة الشحن حتى مخزن العميل.',
-      ],
-      outputs: ['دراسة مواصفات وتوريد', 'عرض تجاري موحد من TEXLINK', 'عقد توريد وجدول تسليم', 'تقرير فحص واستلام'],
-    },
     manufacturing_ops: {
-      title: 'إدارة التصنيع (Manufacturing Operations)',
-      subtitle: 'تشغيل وإدارة خطوط الإنتاج لعملائنا عبر شبكة مصانع خاضعة لإشراف TEXLINK الكامل.',
-      sla: 'ترشيح الخطوط وتنفيذ العينة خلال 5–7 أيام عمل',
+      title: 'إدارة التصنيع',
+      fullTitle: 'إدارة التصنيع (Manufacturing Operations)',
+      icon: 'factory',
+      contractBadge: 'ضمان جودة QC',
+      subtitle: 'تشغيل وإدارة خطوط الإنتاج عبر شبكة مصانع خاضعة لإشراف TEXLINK الكامل.',
+      sla: 'عينة خلال 5–7 أيام',
       scope: [
-        'تخصيص خطوط الإنتاج الأنسب لطبيعة المنتج (هوديز، تيشيرت، كاجوال، كلاسيك).',
-        'إدارة دورة العينات (Pre-Production Samples) والمقاسات والاعتماد الفني.',
-        'متابعة مراحل القص والحياكة والتشطيب وتحديثات الإنجاز المرحلية.',
-        'فحص الجودة الميداني (QC Inspection) قبل التعبئة والتسليم.',
+        'تخصيص خطوط الإنتاج الأنسب لنوع المنتج والكمية.',
+        'إدارة دورة العينات الذهبية واعتماد المقاسات قبل التشغيل.',
+        'متابعة القص والحياكة والتشطيب مع فحص جودة QC قبل التسليم.',
+        'تقارير إنجاز مرحلية موثقة حتى إتمام التعبئة والشحن.',
       ],
       outputs: ['خطة تشغيل وجدول إنتاج', 'عينة معتمدة للتشغيل', 'تقارير متابعة مرحلية', 'تقرير فحص جودة QC'],
     },
+    procurement_sourcing: {
+      title: 'التوريد والمشتريات',
+      fullTitle: 'التوريد والمشتريات (Procurement & Sourcing)',
+      icon: 'package-search',
+      contractBadge: 'تعاقد مباشر',
+      subtitle: 'تأمين الخامات والأقمشة ومستلزمات الإنتاج من شبكة موردين معتمدين داخلياً.',
+      sla: 'عرض سعر خلال 48 ساعة',
+      scope: [
+        'دراسة المواصفات الفنية (التركيب، الجرام، العرض، معدل الفرد).',
+        'مقارنة فنية ومالية لعروض الأسعار من الموردين المعتمدين.',
+        'الإشراف على الفحص قبل الاستلام وجدولة الشحن لمخزن العميل.',
+        'التفاوض التجاري وتثبيت شروط التوريد والحد الأدنى للطلب (MOQ).',
+      ],
+      outputs: ['دراسة مواصفات وتوريد', 'عرض تجاري موحد من TEXLINK', 'عقد توريد وجدول تسليم', 'تقرير فحص واستلام'],
+    },
     wholesale_distribution: {
-      title: 'التجارة والتوزيع (Wholesale & Distribution)',
-      subtitle: 'إدارة صفقات الجملة وتوزيع المنتجات الجاهزة وربط الطلبات بمصادر التوريد الموثوقة.',
-      sla: 'تجهيز وجدولة التوريد خلال 3–5 أيام عمل',
+      title: 'التجارة والتوزيع',
+      fullTitle: 'التجارة والتوزيع (Wholesale & Distribution)',
+      icon: 'truck',
+      contractBadge: 'توريد موثق',
+      subtitle: 'إدارة صفقات الجملة وتأمين البضائع الجاهزة بشحن موثق بين المحافظات.',
+      sla: 'تجهيز خلال 3–5 أيام',
       scope: [
         'تأمين طلبيات الجملة للمتاجر والموزعين بمواصفات وجودة موحدة.',
-        'تجميع الطلبات التجارية للحصول على تسعير مؤسسي وتكلفة وحدة أقل.',
-        'تنظيم عمليات التغليف والشحن والتسليم الموثق بين المحافظات.',
+        'تسعير مؤسسي وتكلفة وحدة تنافسية عبر الشراء المجمّع.',
+        'تنظيم التغليف والشحن والتتبع الكامل حتى الاستلام.',
       ],
       outputs: ['عرض أسعار جملة معتمد', 'جدول تسليم وتوزيع', 'بوليصة شحن وتتبع'],
     },
     private_label: {
-      title: 'البراندات الخاصة (Private Label)',
-      subtitle: 'تنفيذ خط إنتاج متكامل للعلامات التجارية من الفكرة والمواصفات حتى المنتج النهائي المغلف.',
-      sla: 'إطلاق الكولكشن خلال 18–25 يوم عمل',
+      title: 'البراندات الخاصة',
+      fullTitle: 'البراندات الخاصة (Private Label)',
+      icon: 'sparkles',
+      contractBadge: 'تصنيع متكامل',
+      subtitle: 'خط إنتاج متكامل لعلامتك التجارية من الفكرة والمواصفات حتى المنتج المغلف.',
+      sla: 'إطلاق خلال 18–25 يوم',
       scope: [
-        'تحويل فكرة الكولكشن إلى ملف مواصفات فني (Tech Pack & Fabric Spec).',
-        'توريد الأقمشة وتنفيذ الطباعة والتطريز والتيكت والتغليف باسم العلامة التجارية.',
-        'اعتماد العينات وإدارة التشغيل الكامل بضمان الجودة ومواعيد الإطلاق.',
+        'تحويل فكرة الكولكشن إلى ملف مواصفات فني (Tech Pack).',
+        'توريد الأقمشة وتنفيذ الطباعة والتطريز والتيكت والتغليف.',
+        'اعتماد العينات وإدارة التشغيل الكامل بضمان الجودة والموعد.',
       ],
       outputs: ['ملف مواصفات الكولكشن', 'عينة براند معتمدة', 'إنتاج كامل مغلف باسم البراند'],
     },
     business_development: {
-      title: 'الشراكات التجارية (Business Development)',
-      subtitle: 'هيكلة الشراكات التجارية والمشروعات الصناعية وتطوير فرص التوريد والتصنيع المشترك.',
-      sla: 'جلسة هيكلة ومراجعة خلال 48 ساعة عمل',
+      title: 'الشراكات التجارية',
+      fullTitle: 'الشراكات التجارية (Business Development)',
+      icon: 'handshake',
+      contractBadge: 'اتفاقية شراكة',
+      subtitle: 'هيكلة الشراكات التجارية والمشروعات الصناعية وتطوير فرص التوريد المشترك.',
+      sla: 'جلسة هيكلة خلال 48 ساعة',
       scope: [
-        'تصميم هياكل الشراكة بين الشركاء التجاريين والمصانع والموزعين.',
-        'إعداد عقود التشغيل المشترك وتحديد الحوكمة وتوزيع الأدوار والالتزامات.',
+        'تصميم هياكل الشراكة بين التجار والمصانع والموزعين.',
+        'إعداد العقود التشغيلية وتحديد الحوكمة وتوزيع الأدوار.',
         'تطوير الحسابات المؤسسية وخطط التوسع والتصدير.',
       ],
       outputs: ['مذكرة هيكلة الشراكة', 'مسودة اتفاقية تشغيلية', 'خطة تنفيذ ومتابعة مؤشرات'],
     },
   },
 
+  refreshIcons() {
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      window.lucide.createIcons();
+    }
+  },
+
   renderHeader(activePage) {
-    const navBtns = this.pages
-      .map(
-        (p) =>
-          `<button class="${activePage === p.id ? 'active' : ''}" onclick="App.goPublic('${p.id}')">${p.label}</button>`
-      )
+    const isServicePage =
+      activePage === 'services' || Boolean(this.unitMeta[activePage.replace(/-/g, '_')]);
+    const dropdownItems = this.serviceUnitsOrder
+      .map((id) => {
+        const u = this.unitMeta[id];
+        return `<button class="pub-dropdown-item" onclick="PublicViews.navigate('${id.replace(/_/g, '-')}')"><i data-lucide="${u.icon}"></i><span>${UI.esc(u.title)}</span></button>`;
+      })
       .join('');
+
     return `
       <header class="pub-header">
         <div class="pub-header-inner">
-          <div style="display:flex;align-items:center;gap:12px;">
-            <button class="mobile-menu-btn" style="color:#fff;border-color:#444;" onclick="document.getElementById('pub-nav').classList.toggle('mobile-open')">☰</button>
-            <a href="#" onclick="App.goPublic('home');return false;" class="brand-mark" style="font-size:20px;">TEXLINK <span>3.0</span></a>
+          <div class="pub-brand-wrap">
+            <button class="mobile-menu-btn" aria-label="فتح القائمة" style="color:#fff;border-color:rgba(255,255,255,0.2);" onclick="document.getElementById('pub-nav').classList.toggle('mobile-open')">
+              <i data-lucide="menu" style="width:18px;height:18px;"></i>
+            </button>
+            <a href="#" onclick="PublicViews.navigate('home');return false;" class="brand-mark">TEXLINK <span>3.0</span></a>
           </div>
-          <nav class="pub-nav" id="pub-nav">${navBtns}</nav>
+
+          <nav class="pub-nav" id="pub-nav" aria-label="التنقل الرئيسي">
+            <button class="${activePage === 'home' ? 'active' : ''}" onclick="PublicViews.navigate('home')">الرئيسية</button>
+            <button class="${activePage === 'about' ? 'active' : ''}" onclick="PublicViews.navigate('about')">عن TEXLINK</button>
+            <div class="pub-dropdown" id="pub-services-dd">
+              <button type="button" class="pub-dropdown-trigger ${isServicePage ? 'active' : ''}" aria-haspopup="true" onclick="document.getElementById('pub-services-dd').classList.toggle('open')">
+                <span>خدماتنا</span>
+                <i data-lucide="chevron-down" style="width:15px;height:15px;"></i>
+              </button>
+              <div class="pub-dropdown-menu" role="menu">
+                ${dropdownItems}
+                <div class="pub-dropdown-sep"></div>
+                <button class="pub-dropdown-item" onclick="PublicViews.navigate('services')">
+                  <i data-lucide="layout-grid"></i><span>عرض جميع الخدمات</span>
+                </button>
+              </div>
+            </div>
+            <button class="${activePage === 'contact' ? 'active' : ''}" onclick="PublicViews.navigate('contact')">تواصل معنا</button>
+          </nav>
+
           <div class="pub-actions">
             ${
               App.user
-                ? `<button class="btn btn-primary btn-sm" onclick="App.goWorkspace()">بوابة التشغيل</button>`
-                : `<button class="btn btn-outline btn-sm" style="color:#fff;border-color:#555;" onclick="App.goPublic('login')">دخول العملاء</button>
-                   <button class="btn btn-primary btn-sm" onclick="App.goPublic('request-service')">اطلب خدمة</button>`
+                ? `<button class="btn btn-primary btn-sm" onclick="App.goWorkspace()"><i data-lucide="layout-dashboard"></i><span>بوابة التشغيل</span></button>`
+                : `<button class="btn btn-nav-ghost btn-sm" onclick="PublicViews.navigate('login')">دخول العملاء</button>
+                   <button class="btn btn-primary btn-sm" onclick="PublicViews.navigate('request-service')"><i data-lucide="file-text"></i><span>اطلب عرض سعر</span></button>`
             }
           </div>
         </div>
@@ -104,17 +146,93 @@ window.PublicViews = {
     `;
   },
 
+  renderFooter() {
+    const waText = encodeURIComponent('مرحباً فريق TEXLINK 3.0، أرغب في الاستفسار عن خدمات التصنيع أو التوريد.');
+    return `
+      <footer class="pub-footer">
+        <div class="container">
+          <div class="pub-footer-inner">
+            <div>
+              <div class="brand-mark" style="font-size:20px;margin-bottom:6px;">TEXLINK <span>3.0</span></div>
+              <div style="font-size:12.5px;color:#94A3B8;">مؤسسة التشغيل التجاري والصناعي لقطاع الملابس والمنسوجات</div>
+            </div>
+            <div class="pub-footer-links">
+              <a href="#" onclick="PublicViews.navigate('home');return false;">الرئيسية</a>
+              <a href="#" onclick="PublicViews.navigate('about');return false;">عن TEXLINK</a>
+              <a href="#" onclick="PublicViews.navigate('services');return false;">خدماتنا</a>
+              <a href="#" onclick="PublicViews.navigate('request-service');return false;">اطلب عرض سعر</a>
+              <a href="#" onclick="PublicViews.navigate('contact');return false;">تواصل معنا</a>
+            </div>
+          </div>
+          <div style="padding-top:16px;font-size:12px;color:#64748B;text-align:center;">
+            © ${new Date().getFullYear()} TEXLINK 3.0 — جميع الحقوق محفوظة.
+          </div>
+        </div>
+      </footer>
+      <a class="wa-float" href="https://wa.me/${this.whatsappNumber}?text=${waText}" target="_blank" rel="noopener noreferrer" aria-label="تواصل سريع عبر واتساب" title="تواصل سريع عبر واتساب">
+        <i data-lucide="message-circle"></i>
+      </a>
+    `;
+  },
+
+  renderServiceCardsGrid(unitsList = null) {
+    const ids = unitsList ? unitsList.map((u) => u.id) : this.serviceUnitsOrder;
+    return `
+      <div class="services-grid">
+        ${ids
+          .map((id) => {
+            const u = this.unitMeta[id];
+            if (!u) return '';
+            const bullets = u.scope.slice(0, 3);
+            return `
+              <article class="service-card">
+                <div>
+                  <div class="service-card-top">
+                    <div class="service-icon-box"><i data-lucide="${u.icon}"></i></div>
+                    <div class="service-badges">
+                      <span class="badge badge-gold">${UI.esc(u.sla)}</span>
+                      <span class="badge badge-info">${UI.esc(u.contractBadge)}</span>
+                    </div>
+                  </div>
+                  <h3>${UI.esc(u.title)}</h3>
+                  <p class="service-card-desc">${UI.esc(u.subtitle)}</p>
+                  <ul class="service-checklist">
+                    ${bullets.map((b) => `<li><i data-lucide="check-circle-2"></i><span>${UI.esc(b)}</span></li>`).join('')}
+                  </ul>
+                </div>
+                <div class="service-card-actions">
+                  <button class="btn btn-outline btn-sm" onclick="PublicViews.navigate('${id.replace(/_/g, '-')}')">صفحة الوحدة</button>
+                  <button class="btn btn-primary btn-sm" onclick="PublicViews.requestUnit('${id}')">اطلب هذه الخدمة</button>
+                </div>
+              </article>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  },
+
+  navigate(page) {
+    const nav = document.getElementById('pub-nav');
+    if (nav) nav.classList.remove('mobile-open');
+    const dd = document.getElementById('pub-services-dd');
+    if (dd) dd.classList.remove('open');
+    App.goPublic(page);
+  },
+
   requestUnit(unitId) {
     this.preselectedUnit = unitId;
-    App.goPublic('request-service');
+    this.navigate('request-service');
   },
 
   async render(page) {
     this.currentPage = page;
     const root = document.getElementById('app-root');
     const header = this.renderHeader(page);
-    root.innerHTML = `${header}<main id="pub-main"><div class="container section-pad"><p>جاري التحميل...</p></div></main>`;
+    const footer = this.renderFooter();
+    root.innerHTML = `${header}<main id="pub-main"><div class="container section-pad">${UI.loading('جاري تحميل الصفحة...')}</div></main>${footer}`;
     const main = document.getElementById('pub-main');
+    this.refreshIcons();
 
     try {
       if (page === 'home') await this.renderHome(main);
@@ -128,8 +246,9 @@ window.PublicViews = {
       else if (page === 'signup') this.renderSignup(main);
       else if (page === 'recover') this.renderRecover(main);
     } catch (err) {
-      main.innerHTML = `<div class="container section-pad"><div class="error-banner">${UI.esc(err.message)}</div></div>`;
+      main.innerHTML = `<div class="container section-pad">${UI.errorState(err.message)}</div>`;
     }
+    this.refreshIcons();
   },
 
   async renderHome(main) {
@@ -138,14 +257,14 @@ window.PublicViews = {
       <section class="hero-section">
         <div class="container hero-grid">
           <div>
-            <span class="hero-badge">INDUSTRIAL & COMMERCIAL BUSINESS INSTITUTION</span>
+            <span class="hero-badge"><i data-lucide="shield-check" style="width:14px;height:14px;"></i> منصة تشغيل B2B معتمدة لقطاع الملابس والنسيج</span>
             <h1 class="hero-title">مؤسسة التشغيل التجاري والصناعي لقطاع الملابس والنسيج</h1>
             <p class="hero-sub">
-              TEXLINK ليست دليلاً مفتوحاً ولا وسيط إعلانات؛ نحن مؤسسة تشغيل تدير لعملائها عمليات التوريد، التصنيع، تجارة الجملة، تنفيذ البراندات الخاصة، والشراكات التجارية من المواصفات حتى التسليم الموثق.
+              TEXLINK تدير لعملائها دورة الأعمال الكاملة: التوريد، التصنيع، تجارة الجملة، تنفيذ البراندات الخاصة، والشراكات التجارية — من إرسال المواصفات حتى الفحص والتسليم الموثق.
             </p>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;">
-              <button class="btn btn-primary" onclick="App.goPublic('request-service')">اطلب خدمة الآن</button>
-              <button class="btn btn-outline" style="color:#fff;border-color:#6B7280;" onclick="App.goPublic('services')">استكشف وحدات الأعمال</button>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="PublicViews.navigate('request-service')"><i data-lucide="file-text"></i><span>اطلب عرض سعر الآن</span></button>
+              <button class="btn btn-nav-ghost" onclick="PublicViews.navigate('services')"><i data-lucide="layout-grid"></i><span>استكشف وحدات الأعمال</span></button>
             </div>
           </div>
           <div class="hero-metrics">
@@ -157,56 +276,66 @@ window.PublicViews = {
         </div>
       </section>
 
+      <section class="trust-strip" aria-label="مميزات الثقة">
+        <div class="container trust-grid">
+          <div class="trust-item">
+            <div class="trust-icon"><i data-lucide="factory"></i></div>
+            <div><div class="trust-title">شبكة مصانع معتمدة</div><div class="trust-desc">خطوط إنتاج وموردون مفحوصون داخلياً</div></div>
+          </div>
+          <div class="trust-item">
+            <div class="trust-icon"><i data-lucide="shield-check"></i></div>
+            <div><div class="trust-title">فحص جودة QC</div><div class="trust-desc">تقارير جودة ميدانية قبل الشحن</div></div>
+          </div>
+          <div class="trust-item">
+            <div class="trust-icon"><i data-lucide="clock"></i></div>
+            <div><div class="trust-title">التزام بمواعيد التسليم</div><div class="trust-desc">جداول تنفيذ ومؤشرات SLA واضحة</div></div>
+          </div>
+          <div class="trust-item">
+            <div class="trust-icon"><i data-lucide="file-signature"></i></div>
+            <div><div class="trust-title">عقود رسمية موثقة</div><div class="trust-desc">نطاق عمل وتسعير شفاف ومكتوب</div></div>
+          </div>
+        </div>
+      </section>
+
       <section class="container section-pad">
         <div class="section-header">
           <div>
             <h2 class="section-title">وحدات أعمال TEXLINK</h2>
-            <p class="section-sub">تتولى إداراتنا المتخصصة تنفيذ العمليات التجارية والصناعية نيابة عن العميل</p>
+            <p class="section-sub">اختر الإدارة المتخصصة لتنفيذ عملياتك التجارية أو الصناعية نيابة عنك</p>
           </div>
-          <button class="btn btn-dark btn-sm" onclick="App.goPublic('request-service')">تقديم طلب خدمة</button>
+          <button class="btn btn-dark btn-sm" onclick="PublicViews.navigate('request-service')"><i data-lucide="plus"></i><span>تقديم طلب جديد</span></button>
         </div>
+        ${this.renderServiceCardsGrid()}
+      </section>
 
-        <div class="panel">
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>وحدة الأعمال</th>
-                  <th>نطاق التنفيذ المؤسسي</th>
-                  <th>معدل الاستجابة (SLA)</th>
-                  <th>إجراء</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${Object.entries(this.unitMeta).map(([id, u]) => `
-                  <tr>
-                    <td><strong>${UI.esc(u.title)}</strong></td>
-                    <td>${UI.esc(u.subtitle)}</td>
-                    <td><span class="badge badge-gold">${UI.esc(u.sla)}</span></td>
-                    <td style="white-space:nowrap;">
-                      <button class="btn btn-outline btn-sm" onclick="App.goPublic('${id.replace(/_/g, '-')}')">التفاصيل</button>
-                      <button class="btn btn-primary btn-sm" onclick="PublicViews.requestUnit('${id}')">اطلب الخدمة</button>
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
+      <section class="steps-section">
+        <div class="container">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">كيف نعمل في TEXLINK؟</h2>
+              <p class="section-sub">أربع خطوات واضحة تحكم كل عملية من الفكرة حتى الاستلام النهائي</p>
+            </div>
           </div>
-        </div>
-
-        <div class="section-header" style="margin-top:32px;">
-          <div>
-            <h2 class="section-title">رحلة العميل داخل مؤسسة TEXLINK</h2>
-            <p class="section-sub">حوكمة كاملة من طلب الخدمة حتى إغلاق العملية وتوثيق التسليم</p>
-          </div>
-        </div>
-        <div class="panel">
-          <div class="panel-body">
-            <div class="timeline">
-              <div class="timeline-item"><strong>1–2. اختيار الخدمة وإرسال الطلب:</strong> يحدد العميل وحدة الأعمال ويرسل المواصفات والكمية والجدول الزمني.</div>
-              <div class="timeline-item"><strong>3–5. المراجعة والعرض التجاري الرسمي:</strong> يراجع فريق TEXLINK الطلب، يحدد النطاق، ويصدر عرضاً تجارياً رسمياً بالتكلفة والمدة.</div>
-              <div class="timeline-item"><strong>6–8. الموافقة وملف التنفيذ:</strong> بموافقة العميل يُفتح عقد وملف تنفيذ تُدار فيه عمليات التوريد والتصنيع والجودة داخلياً.</div>
-              <div class="timeline-item"><strong>9–10. التسليم والنتائج المالية:</strong> يُوثّق التسليم، تُغلق العملية، وتُسجل الإيرادات والتكاليف التشغيلية بشفافية.</div>
+          <div class="steps-grid">
+            <div class="step-card">
+              <div class="step-num">1</div>
+              <h4>إرسال المواصفات</h4>
+              <p>حدد وحدة الأعمال وأرسل تفاصيل المنتج أو الخامة والكمية والجدول الزمني المطلوب.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">2</div>
+              <h4>التسعير والعينة الذهبية</h4>
+              <p>نصُدر عرضاً تجارياً رسمياً بالتكلفة والمدة مع تنفيذ واعتماد العينة قبل التشغيل الكامل.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">3</div>
+              <h4>التشغيل والمتابعة</h4>
+              <p>إدارة التوريد وخطوط الإنتاج مع تقارير مرحلية مستمرة لمتابعة القص والحياكة والتجهيز.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">4</div>
+              <h4>الفحص والتسليم</h4>
+              <p>فحص جودة QC نهائي، شحن موثق، وإغلاق ملف التنفيذ مع السجلات المالية الشفافة.</p>
             </div>
           </div>
         </div>
@@ -229,7 +358,7 @@ window.PublicViews = {
             <div class="notice-banner">
               مبدأ الحوكمة المالية: توثق المؤسسة العروض، العقود، التكاليف، والإيرادات المرجعية بشفافية دون حفظ أموال العملاء أو تشغيل محافظ مالية خارج القنوات المرخصة.
             </div>
-            <button class="btn btn-primary" onclick="App.goPublic('request-service')">ابدأ طلب خدمة مع المؤسسة</button>
+            <button class="btn btn-primary" onclick="PublicViews.navigate('request-service')">ابدأ طلب خدمة مع المؤسسة</button>
           </div>
         </div>
       </div>
@@ -242,26 +371,9 @@ window.PublicViews = {
       <div class="container section-pad">
         <div class="section-header">
           <div><h2 class="section-title">خدمات ووحدات أعمال TEXLINK</h2><p class="section-sub">اختر الوحدة المناسبة لاحتياجك التجاري أو الصناعي</p></div>
-          <button class="btn btn-primary" onclick="App.goPublic('request-service')">اطلب خدمة الآن</button>
+          <button class="btn btn-primary" onclick="PublicViews.navigate('request-service')"><i data-lucide="file-text"></i><span>اطلب عرض سعر</span></button>
         </div>
-        ${units.map((u) => `
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title">${UI.esc(u.title)}</span>
-              <span class="badge badge-gold">${UI.esc(u.sla)}</span>
-            </div>
-            <div class="panel-body">
-              <p style="margin-bottom:12px;">${UI.esc(u.short_desc)}</p>
-              <ul style="padding-right:20px;margin-bottom:14px;color:var(--text-muted);">
-                ${u.scope.map((s) => `<li>${UI.esc(s)}</li>`).join('')}
-              </ul>
-              <div style="display:flex;gap:8px;">
-                <button class="btn btn-dark btn-sm" onclick="App.goPublic('${u.id.replace(/_/g, '-')}')">صفحة الوحدة</button>
-                <button class="btn btn-primary btn-sm" onclick="PublicViews.requestUnit('${u.id}')">اطلب هذه الخدمة</button>
-              </div>
-            </div>
-          </div>
-        `).join('')}
+        ${this.renderServiceCardsGrid(units)}
       </div>
     `;
   },
@@ -272,23 +384,29 @@ window.PublicViews = {
       <div class="container section-pad">
         <div class="panel">
           <div class="panel-header">
-            <div>
-              <h2 class="section-title">${UI.esc(u.title)}</h2>
-              <p class="section-sub">${UI.esc(u.subtitle)}</p>
+            <div style="display:flex;align-items:center;gap:14px;">
+              <div class="service-icon-box"><i data-lucide="${u.icon}"></i></div>
+              <div>
+                <h2 class="section-title">${UI.esc(u.fullTitle || u.title)}</h2>
+                <p class="section-sub">${UI.esc(u.subtitle)}</p>
+              </div>
             </div>
             <button class="btn btn-primary" onclick="PublicViews.requestUnit('${unitId}')">اطلب هذه الخدمة الآن</button>
           </div>
           <div class="panel-body">
-            <div class="notice-banner">مؤشر الاستجابة المؤسسي (SLA): <strong>${UI.esc(u.sla)}</strong></div>
-            <h4 style="margin-bottom:8px;">كيف تدير TEXLINK هذه الخدمة؟</h4>
-            <ul style="padding-right:20px;margin-bottom:18px;">
-              ${u.scope.map((s) => `<li style="margin-bottom:6px;">${UI.esc(s)}</li>`).join('')}
+            <div class="notice-banner" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <span class="badge badge-gold">${UI.esc(u.sla)}</span>
+              <span class="badge badge-info">${UI.esc(u.contractBadge)}</span>
+            </div>
+            <h4 style="margin-bottom:10px;">كيف تدير TEXLINK هذه الخدمة؟</h4>
+            <ul class="service-checklist" style="margin-bottom:20px;">
+              ${u.scope.map((s) => `<li><i data-lucide="check-circle-2"></i><span>${UI.esc(s)}</span></li>`).join('')}
             </ul>
-            <h4 style="margin-bottom:8px;">المخرجات الرسمية للعميل</h4>
+            <h4 style="margin-bottom:10px;">المخرجات الرسمية للعميل</h4>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;">
               ${u.outputs.map((o) => `<span class="badge badge-neutral" style="padding:6px 12px;font-size:12px;">${UI.esc(o)}</span>`).join('')}
             </div>
-            <button class="btn btn-dark" onclick="PublicViews.requestUnit('${unitId}')">إرسال طلب تنفيذ في ${UI.esc(u.title.split('(')[0])}</button>
+            <button class="btn btn-dark" onclick="PublicViews.requestUnit('${unitId}')">إرسال طلب تنفيذ في ${UI.esc(u.title)}</button>
           </div>
         </div>
       </div>
@@ -514,3 +632,8 @@ window.PublicViews = {
     };
   },
 };
+
+document.addEventListener('click', (e) => {
+  const dd = document.getElementById('pub-services-dd');
+  if (dd && !dd.contains(e.target)) dd.classList.remove('open');
+});
