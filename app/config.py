@@ -55,6 +55,7 @@ class Settings:
         or os.getenv("TEXLINK_ENV", "development").lower() != "production"
     )
     RATE_LIMIT_ENABLED: bool = os.getenv("TEXLINK_RATE_LIMIT_ENABLED", "true").lower() == "true"
+    MASTER_ADMIN_EMAIL: str = os.getenv("TEXLINK_MASTER_ADMIN_EMAIL", "texlink108@gmail.com").strip().lower()
 
 
 settings = Settings()

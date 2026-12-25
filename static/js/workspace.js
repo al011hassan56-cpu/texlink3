@@ -8,6 +8,9 @@ window.Workspace = {
     const items = [{ id: 'dashboard', label: 'لوحة التحكم', group: 'الرئيسية' }];
 
     if (isAdmin) {
+      if (user.is_master_admin) {
+        items.push({ id: 'master_control', label: 'Master Control Center', group: 'التحكم الرئيسي' });
+      }
       items.push(
         { id: 'admin_hub', label: 'لوحة الإدارة الشاملة (KPIs)', group: 'الإدارة المركزية' },
         { id: 'admin', label: 'التحليلات وشركاء التشغيل', group: 'الإدارة المركزية' },
@@ -112,8 +115,8 @@ window.Workspace = {
       <div class="app-shell">
         <aside class="sidebar" id="ws-sidebar">
           <div class="sidebar-brand">
-            <a href="#" onclick="App.goPublic('home');return false;" class="brand-mark" style="font-size:19px;">TEXLINK <span>3.0</span></a>
-            <button class="btn btn-outline btn-sm" style="color:#ccc;border-color:#444;" onclick="App.goPublic('home')">الموقع</button>
+            <a href="#feed" onclick="if(window.V4Shell){V4Shell.go('feed');}else{App.goPublic('home');}return false;" class="brand-mark" style="font-size:19px;">TEXLINK <span>4.0</span></a>
+            <button class="btn btn-outline btn-sm" style="color:#FDE68A;border-color:rgba(200,162,74,0.45);" onclick="if(window.V4Shell){V4Shell.go('feed');}else{App.goPublic('home');}">الشبكة</button>
           </div>
           <div class="sidebar-org">
             <div class="sidebar-org-name">${App.user.active_org ? UI.esc(App.user.active_org.org_name) : 'عميل مؤسسي'}</div>
@@ -149,6 +152,7 @@ window.Workspace = {
     const box = document.getElementById('ws-content');
     try {
       if (tab === 'dashboard') await this.viewDashboard(box);
+      else if (tab === 'master_control') await MasterControl.render(box);
       else if (tab === 'admin_hub') await TexlinkModules.viewAdminHub(box);
       else if (tab === 'network') await TexlinkModules.viewNetwork(box);
       else if (tab === 'marketplace') await TexlinkModules.viewMarketplace(box);

@@ -29,6 +29,7 @@ from app.routers import (
     institutional,
     manufacturing,
     marketplace,
+    master_control,
     network,
     notifications,
     orders,
@@ -36,6 +37,10 @@ from app.routers import (
     procurement,
     public,
     texlink2,
+    v4_ecosystem,
+    v4_intelligence,
+    v4_master,
+    v4_social,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -48,13 +53,15 @@ async def lifespan(_app: FastAPI):
     if settings.AUTO_SEED and settings.ENV.lower() != "production":
         from scripts.seed_demo import seed_if_empty
         seed_if_empty()
+        from scripts.seed_v4 import seed_v4_if_empty
+        seed_v4_if_empty()
     yield
 
 
 app = FastAPI(
-    title="TEXLINK 3.0 — Industrial & Commercial Business Institution",
-    version="3.0.0",
-    description="مؤسسة تشغيل تجاري وصناعي متكاملة لقطاع الملابس والنسيج",
+    title="TEXLINK 4.0 — Apparel Industry Social Network & B2B Platform",
+    version="4.0.0",
+    description="الشبكة المهنية والمنظومة التجارية والصناعية المستقلة لقطاع الملابس والنسيج",
     lifespan=lifespan,
 )
 
@@ -182,19 +189,129 @@ app.include_router(admin.router)
 app.include_router(admin_ext.router)
 app.include_router(admin_bi.router)
 app.include_router(texlink2.router)
+app.include_router(master_control.router)
+app.include_router(v4_social.router)
+app.include_router(v4_ecosystem.router)
+app.include_router(v4_intelligence.router)
+app.include_router(v4_master.router)
+
+
+@app.get("/manifest.webmanifest")
+def pwa_manifest():
+    return JSONResponse(
+        content={
+            "name": "TEXLINK 4.0 — Apparel & Textile Network",
+            "short_name": "TEXLINK",
+            "description": "The Professional Social & Business Network for the Global Apparel & Textile Industry",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#111315",
+            "theme_color": "#10B981",
+            "dir": "rtl",
+            "lang": "ar",
+        },
+        media_type="application/manifest+json",
+    )
+
+
+@app.get("/sw.js")
+def pwa_service_worker():
+    from fastapi.responses import PlainTextResponse
+    js = """// TEXLINK 4.0 Safe Static-Only Service Worker (never caches private API/auth responses)
+const CACHE = 'texlink-v4-static-1';
+const ASSETS = ['/static/css/texlink.css?v=4.0', '/static/css/v4.css?v=4.1'];
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
+  self.skipWaiting();
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));
+  self.clients.claim();
+});
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/static/')) {
+    e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request)));
+  }
+});
+"""
+    return PlainTextResponse(js, media_type="application/javascript")
+
+
+@app.get("/robots.txt")
+def robots_txt():
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse(
+        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /app\nSitemap: /sitemap.xml\n",
+        media_type="text/plain",
+    )
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml(request: Request):
+    from fastapi.responses import Response
+    base = str(request.base_url).rstrip("/")
+    urls = [f"{base}/", f"{base}/#directory", f"{base}/#market", f"{base}/#media", f"{base}/#academy", f"{base}/#events", f"{base}/#groups"]
+    try:
+        from app.database import get_db
+        with get_db() as db:
+            for r in db.execute("SELECT id FROM organizations WHERE is_active = 1 LIMIT 50").fetchall():
+                urls.append(f"{base}/#company/{r['id']}")
+            for r in db.execute("SELECT id FROM media_articles WHERE status = 'published' LIMIT 50").fetchall():
+                urls.append(f"{base}/#media/{r['id']}")
+            for r in db.execute("SELECT id FROM academy_courses WHERE status = 'published' LIMIT 50").fetchall():
+                urls.append(f"{base}/#academy/{r['id']}")
+            for r in db.execute("SELECT id FROM events WHERE status = 'published' LIMIT 50").fetchall():
+                urls.append(f"{base}/#events/{r['id']}")
+    except Exception:
+        pass
+    xml_items = "".join(f"<url><loc>{u}</loc></url>" for u in urls)
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{xml_items}</urlset>'
+    return Response(content=xml, media_type="application/xml")
 
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "app": "TEXLINK 3.0", "env": settings.ENV}
+    import os
+    db_path = str(settings.DB_PATH)
+    return {
+        "status": "ok",
+        "app": "TEXLINK 4.0",
+        "version": "4.0.0",
+        "env": settings.ENV,
+        "db_ephemeral": db_path.startswith("/tmp") or os.getenv("VERCEL") == "1",
+        "secret_key_persistent": bool(os.getenv("TEXLINK_SECRET_KEY")),
+        "madar_independent": True,
+    }
+
+
+def _landing_stats() -> dict:
+    try:
+        from app.database import get_db
+        with get_db() as db:
+            def _c(q: str) -> int:
+                return int(db.execute(q).fetchone()["c"])
+            return {
+                "companies": _c("SELECT COUNT(*) AS c FROM organizations WHERE is_active = 1"),
+                "professionals": _c("SELECT COUNT(*) AS c FROM users WHERE is_active = 1"),
+                "products": _c("SELECT COUNT(*) AS c FROM catalog_items WHERE is_public = 1"),
+                "posts": _c("SELECT COUNT(*) AS c FROM community_posts WHERE status = 'published'"),
+                "groups": _c("SELECT COUNT(*) AS c FROM social_groups WHERE is_active = 1"),
+                "courses": _c("SELECT COUNT(*) AS c FROM academy_courses WHERE status = 'published'"),
+                "articles": _c("SELECT COUNT(*) AS c FROM media_articles WHERE status = 'published'"),
+                "events": _c("SELECT COUNT(*) AS c FROM events WHERE status = 'published'"),
+            }
+    except Exception:
+        return {"companies": 0, "professionals": 0, "products": 0, "posts": 0, "groups": 0, "courses": 0, "articles": 0, "events": 0}
 
 
 @app.get("/", response_class=HTMLResponse)
 def serve_home(request: Request):
-    return templates.TemplateResponse(request, "index.html")
+    return templates.TemplateResponse(request, "index.html", {"stats": _landing_stats()})
 
 
 @app.get("/app", response_class=HTMLResponse)
 @app.get("/app/{path:path}", response_class=HTMLResponse)
 def serve_workspace(request: Request, path: str = ""):
-    return templates.TemplateResponse(request, "index.html")
+    return templates.TemplateResponse(request, "index.html", {"stats": _landing_stats()})

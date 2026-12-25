@@ -126,8 +126,11 @@ def _load_user_dict(db, user_id: int) -> dict[str, Any] | None:
         (m for m in user["organizations"] if m["org_id"] == user["active_org_id"]),
         None,
     )
-    # Load effective granular permissions from role_permissions table
-    effective_role = "super_admin" if user["platform_role"] == "admin" and user["account_type"] in ("super_admin", "regular_user") else user["account_type"]
+    effective_role = (
+        "super_admin"
+        if user["platform_role"] == "admin" and user["account_type"] in ("super_admin", "regular_user")
+        else user["account_type"]
+    )
     try:
         perm_rows = db.execute(
             "SELECT permission_code FROM role_permissions WHERE role_code = ?",
@@ -136,6 +139,10 @@ def _load_user_dict(db, user_id: int) -> dict[str, Any] | None:
         user["permissions"] = sorted({r["permission_code"] for r in perm_rows})
     except Exception:
         user["permissions"] = []
+    user["is_master_admin"] = bool(
+        (user.get("email") or "").strip().lower() == settings.MASTER_ADMIN_EMAIL
+        and (user.get("platform_role") == "admin" or user.get("account_type") == "super_admin")
+    )
     return user
 
 
@@ -189,6 +196,24 @@ def require_super_admin(user: dict[str, Any] = Depends(get_current_user)) -> dic
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="صلاحيات المدير الأعلى (Super Admin) مطلوبة لهذا الإجراء",
+        )
+    return user
+
+
+def is_master_admin(user: dict[str, Any] | None) -> bool:
+    if not user:
+        return False
+    return bool(
+        (user.get("email") or "").strip().lower() == settings.MASTER_ADMIN_EMAIL
+        and (user.get("platform_role") == "admin" or user.get("account_type") == "super_admin")
+    )
+
+
+def require_master_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not is_master_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="هذه اللوحة مقصورة على المدير الرئيسي للنظام (TEXLINK Master Admin) فقط",
         )
     return user
 

@@ -2,31 +2,110 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TEXLINK 3.0 | منصة التشغيل التجاري والصناعي للملابس والنسيج</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>TEXLINK 4.0 | الشبكة المهنية لصناعة الملابس والمنسوجات</title>
+  <meta name="description" content="TEXLINK — الشبكة المهنية والاجتماعية والتجارية المستقلة لصناعة الملابس والمنسوجات." />
+  <meta property="og:title" content="TEXLINK 4.0 — Apparel & Textile Professional Network" />
+  <meta property="og:description" content="مصانع، موردون، براندات، منتجات وخدمات، مجتمعات، فعاليات، وأكاديمية متخصصة." />
+  <meta property="og:type" content="website" />
+  <meta name="theme-color" content="#0F1115" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
-  <link rel="stylesheet" href="/static/css/texlink.css?v=3.5" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <link rel="stylesheet" href="/static/css/texlink.css?v=4.2" />
+  <link rel="stylesheet" href="/static/css/v4.css?v=4.2" />
 </head>
-<body>
+<body data-app-theme="light">
   <div id="app-root">
-    <div class="boot-loader">
-      <div class="brand-mark">TEXLINK <span>3.0</span></div>
-      <p>جاري تحميل بيئة التشغيل...</p>
-    </div>
+    <!-- Server-Rendered TEXLINK 4.0 Landing Page -->
+    <header class="v4-topbar">
+      <div class="v4-topbar-inner">
+        <a href="/" class="v4-brand-btn">
+          <span class="tl-logo-box">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M4 6H20M12 6V19M7 13H17" stroke="#B8F135" stroke-width="2.4" stroke-linecap="round"/>
+              <circle cx="17.5" cy="17.5" r="2.5" fill="#10B981"/>
+            </svg>
+          </span>
+          <span class="tl-wordmark">TEXLINK <span>4.0</span></span>
+        </a>
+        <div class="v4-icon-actions">
+          <button type="button" class="v4-lang-btn" onclick="window.V4Shell && V4Shell.toggleLang()">EN</button>
+          <button type="button" class="btn btn-nav-ghost btn-sm" onclick="window.V4Shell ? V4Shell.openAuth('login') : location.reload()">دخول</button>
+          <button type="button" class="btn btn-lime btn-sm" style="padding:7px 14px;" onclick="window.V4Shell ? V4Shell.openAuth('signup') : location.reload()">انضم</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="v4-hero">
+        <div class="container v4-hero-grid">
+          <div>
+            <span class="hero-badge">TEXLINK 4.0 • شبكة صناعة الملابس والمنسوجات</span>
+            <h1 class="v4-hero-title">الصناعة واحدة... <span style="color:#B8F135;">والآن متصلة في مكان واحد</span></h1>
+            <p class="v4-hero-sub">
+              الشبكة المهنية والاجتماعية المستقلة لربط مصانع الملابس، موردي الأقمشة والغزول، البراندات، المصممين، وخبراء الصناعة في مصر والشرق الأوسط.
+            </p>
+            <div class="v4-hero-cta">
+              <button type="button" class="btn btn-lime" style="padding:11px 20px;" onclick="window.V4Shell && V4Shell.openAuth('signup')">إنشاء حساب مجاني</button>
+              <button type="button" class="btn btn-nav-ghost" style="padding:11px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.2)!important;" onclick="window.V4Shell && V4Shell.go('feed')">استكشف الموجز</button>
+              <button type="button" class="btn btn-nav-ghost" style="padding:11px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.2)!important;" onclick="window.V4Shell && V4Shell.go('directory')">تصفح دليل المصانع</button>
+            </div>
+          </div>
+          <div class="hero-metrics">
+            <div class="metric-box"><div class="metric-val" style="color:#B8F135;">{{ stats.companies if stats else 0 }}</div><div class="metric-lbl">شركات بالدليل</div></div>
+            <div class="metric-box"><div class="metric-val" style="color:#10B981;">{{ stats.professionals if stats else 0 }}</div><div class="metric-lbl">محترفون وخبراء</div></div>
+            <div class="metric-box"><div class="metric-val">{{ stats.products if stats else 0 }}</div><div class="metric-lbl">منتجات وخامات</div></div>
+            <div class="metric-box"><div class="metric-val">{{ stats.events if stats else 0 }}</div><div class="metric-lbl">فعاليات صناعية</div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="container section-pad">
+        <div class="v4-modules-grid">
+          <article class="v4-feature-card"><h3>الموجز الاجتماعي (Feed)</h3><p>منشورات تخصصية، استطلاعات رأي، تفاعلات، تعليقات، وحفظ المحتوى.</p></article>
+          <article class="v4-feature-card"><h3>دليل الصناعة الذكي</h3><p>20 قطاعاً صناعياً • بحث بالمحافظة والتخصص وحالة التوثيق.</p></article>
+          <article class="v4-feature-card"><h3>اكتشاف المنتجات والخدمات</h3><p>استكشف الكتالوجات وأرسل استفسارات أعمال مباشرة بدون بوابات دفع.</p></article>
+          <article class="v4-feature-card"><h3>TEXLINK Intelligence</h3><p>مساعد بحث ذكي بالعربية والإنجليزية مرتبط بقاعدة البيانات فقط.</p></article>
+        </div>
+      </section>
+    </main>
   </div>
+
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
   <div id="modal-root"></div>
 
-  <script src="/static/js/api.js?v=3.5"></script>
-  <script src="/static/js/components.js?v=3.5"></script>
-  <script src="/static/js/public.js?v=3.5"></script>
-  <script src="/static/js/modules_core.js?v=3.5"></script>
-  <script src="/static/js/modules_growth.js?v=3.5"></script>
-  <script src="/static/js/modules_ecosystem.js?v=3.5"></script>
-  <script src="/static/js/modules_v2.js?v=3.5"></script>
-  <script src="/static/js/workspace.js?v=3.5"></script>
+  <script src="/static/js/api.js?v=4.2"></script>
+  <script src="/static/js/components.js?v=4.2"></script>
+  <script src="/static/js/v4_social.js?v=4.2"></script>
+  <script src="/static/js/v4_modules.js?v=4.2"></script>
+  <script src="/static/js/v4_extra.js?v=4.2"></script>
+  <script src="/static/js/v4_shell.js?v=4.2"></script>
+  <script>
+    window.App = window.App || {
+      user: null,
+      async loadUser() {
+        if (!TexlinkAPI.getToken()) { this.user = null; return null; }
+        try { this.user = await TexlinkAPI.get('/api/auth/me'); }
+        catch (_) { TexlinkAPI.setToken(''); this.user = null; }
+        return this.user;
+      },
+      async logout() {
+        await TexlinkAPI.post('/api/auth/logout').catch(() => {});
+        TexlinkAPI.setToken('');
+        this.user = null;
+        V4Shell.renderLanding();
+      },
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.V4Shell && typeof window.V4Shell.boot === 'function') window.V4Shell.boot();
+    });
+  </script>
 </body>
 </html>

@@ -368,6 +368,853 @@ def _mig_007_texlink2_enhancements(conn: sqlite3.Connection) -> None:
         )
 
 
+def _mig_008_master_control_center(conn: sqlite3.Connection) -> None:
+    """TEXLINK Master Control Center — DEMO Order Financing, Dynamic Market, Wallet, Ledger, Risk, Settlement & Audit."""
+
+    # 1. Global market & pricing engine settings (single row id=1)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_market_settings (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            market_open INTEGER NOT NULL DEFAULT 1,
+            pricing_mode TEXT NOT NULL DEFAULT 'manual' CHECK(pricing_mode IN ('automatic', 'manual')),
+            default_platform_fee_rate REAL NOT NULL DEFAULT 0.025 CHECK(default_platform_fee_rate >= 0 AND default_platform_fee_rate <= 0.5),
+            default_trading_fee_rate REAL NOT NULL DEFAULT 0.005 CHECK(default_trading_fee_rate >= 0 AND default_trading_fee_rate <= 0.2),
+            max_upside_pct REAL NOT NULL DEFAULT 40.0,
+            max_downside_pct REAL NOT NULL DEFAULT 60.0,
+            delay_impact_pct REAL NOT NULL DEFAULT -2.0,
+            cost_overrun_impact_pct REAL NOT NULL DEFAULT -3.0,
+            completion_bonus_pct REAL NOT NULL DEFAULT 5.0,
+            delivery_bonus_pct REAL NOT NULL DEFAULT 4.0,
+            settlement_rule TEXT NOT NULL DEFAULT 'proportional_by_net_collection',
+            risk_delay_days INTEGER NOT NULL DEFAULT 7,
+            risk_cost_variance_pct REAL NOT NULL DEFAULT 10.0,
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute("INSERT OR IGNORE INTO demo_market_settings (id) VALUES (1)")
+
+    # 2. Demo order financing & market listing linked to existing orders(id)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_order_listings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER UNIQUE REFERENCES orders(id) ON DELETE SET NULL,
+            ticker TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            factory_org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            product_specs TEXT DEFAULT '',
+            image_url TEXT DEFAULT '',
+            financing_target REAL NOT NULL DEFAULT 0 CHECK(financing_target >= 0),
+            financing_raised REAL NOT NULL DEFAULT 0 CHECK(financing_raised >= 0),
+            total_units INTEGER NOT NULL DEFAULT 1 CHECK(total_units > 0),
+            units_sold INTEGER NOT NULL DEFAULT 0 CHECK(units_sold >= 0),
+            initial_unit_price REAL NOT NULL CHECK(initial_unit_price > 0),
+            current_unit_price REAL NOT NULL CHECK(current_unit_price > 0),
+            target_unit_price REAL NOT NULL CHECK(target_unit_price > 0),
+            high_price REAL NOT NULL CHECK(high_price > 0),
+            low_price REAL NOT NULL CHECK(low_price > 0),
+            trading_volume REAL NOT NULL DEFAULT 0 CHECK(trading_volume >= 0),
+            platform_fee_rate REAL NOT NULL DEFAULT 0.025 CHECK(platform_fee_rate >= 0),
+            estimated_cost REAL NOT NULL DEFAULT 0 CHECK(estimated_cost >= 0),
+            actual_cost REAL NOT NULL DEFAULT 0 CHECK(actual_cost >= 0),
+            collected_amount REAL NOT NULL DEFAULT 0 CHECK(collected_amount >= 0),
+            start_date TEXT DEFAULT '',
+            end_date TEXT DEFAULT '',
+            financing_open INTEGER NOT NULL DEFAULT 0,
+            approval_status TEXT NOT NULL DEFAULT 'pending' CHECK(approval_status IN ('pending', 'approved', 'rejected')),
+            trading_status TEXT NOT NULL DEFAULT 'paused' CHECK(trading_status IN ('active', 'paused', 'trading_suspended', 'settled', 'archived')),
+            order_state TEXT NOT NULL DEFAULT 'draft' CHECK(order_state IN ('draft', 'open_financing', 'in_production', 'delayed', 'defaulted', 'delivered', 'settled', 'archived')),
+            is_visible INTEGER NOT NULL DEFAULT 1,
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            risk_level TEXT NOT NULL DEFAULT 'low' CHECK(risk_level IN ('low', 'medium', 'high', 'critical')),
+            risk_notes TEXT DEFAULT '',
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 3. Production milestones per listing
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_order_milestones (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id INTEGER NOT NULL REFERENCES demo_order_listings(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            weight_pct REAL NOT NULL DEFAULT 0 CHECK(weight_pct >= 0 AND weight_pct <= 100),
+            due_date TEXT DEFAULT '',
+            proof_url TEXT DEFAULT '',
+            proof_notes TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'submitted', 'approved', 'rejected', 'reopened')),
+            is_delayed INTEGER NOT NULL DEFAULT 0,
+            delay_days INTEGER NOT NULL DEFAULT 0 CHECK(delay_days >= 0),
+            delay_reason TEXT DEFAULT '',
+            price_impact_applied INTEGER NOT NULL DEFAULT 0,
+            approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            approved_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 4. Demo Wallets & Holdings (linked to existing users)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_wallets (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            demo_cash_balance REAL NOT NULL DEFAULT 0 CHECK(demo_cash_balance >= 0),
+            reserved_cash REAL NOT NULL DEFAULT 0 CHECK(reserved_cash >= 0),
+            realized_pnl REAL NOT NULL DEFAULT 0,
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_holdings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            listing_id INTEGER NOT NULL REFERENCES demo_order_listings(id) ON DELETE CASCADE,
+            owned_units INTEGER NOT NULL DEFAULT 0 CHECK(owned_units >= 0),
+            reserved_units INTEGER NOT NULL DEFAULT 0 CHECK(reserved_units >= 0),
+            avg_cost REAL NOT NULL DEFAULT 0 CHECK(avg_cost >= 0),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(user_id, listing_id)
+        )
+        """
+    )
+
+    # 5. IMMUTABLE Demo Ledger (append-only enforced via SQLite triggers!)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            listing_id INTEGER REFERENCES demo_order_listings(id) ON DELETE SET NULL,
+            entry_type TEXT NOT NULL CHECK(entry_type IN (
+                'opening_grant', 'admin_credit', 'admin_debit',
+                'trade_reserve', 'trade_release', 'trade_buy', 'trade_sell',
+                'platform_fee', 'trading_fee', 'settlement_payout', 'pnl_adjustment'
+            )),
+            amount REAL NOT NULL,
+            units_delta INTEGER NOT NULL DEFAULT 0,
+            balance_after REAL NOT NULL DEFAULT 0,
+            reason TEXT NOT NULL,
+            reference_type TEXT DEFAULT '',
+            reference_id TEXT DEFAULT '',
+            actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_demo_ledger_no_update
+        BEFORE UPDATE ON demo_ledger
+        BEGIN
+            SELECT RAISE(ABORT, 'demo_ledger is immutable');
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_demo_ledger_no_delete
+        BEFORE DELETE ON demo_ledger
+        BEGIN
+            SELECT RAISE(ABORT, 'demo_ledger is immutable');
+        END;
+        """
+    )
+
+    # 6. Demo Trades (executed trades cannot be altered or deleted!)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trade_code TEXT NOT NULL UNIQUE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            listing_id INTEGER NOT NULL REFERENCES demo_order_listings(id) ON DELETE CASCADE,
+            side TEXT NOT NULL CHECK(side IN ('buy', 'sell')),
+            quantity INTEGER NOT NULL CHECK(quantity > 0),
+            price REAL NOT NULL CHECK(price > 0),
+            gross_amount REAL NOT NULL CHECK(gross_amount > 0),
+            fee_amount REAL NOT NULL DEFAULT 0 CHECK(fee_amount >= 0),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'executed', 'cancelled')),
+            executed_at TEXT,
+            cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            cancelled_at TEXT,
+            cancel_reason TEXT DEFAULT '',
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_demo_trades_no_delete_executed
+        BEFORE DELETE ON demo_trades
+        WHEN OLD.status = 'executed'
+        BEGIN
+            SELECT RAISE(ABORT, 'executed demo_trades cannot be deleted');
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_demo_trades_no_update_executed
+        BEFORE UPDATE ON demo_trades
+        WHEN OLD.status = 'executed'
+        BEGIN
+            SELECT RAISE(ABORT, 'executed demo_trades cannot be modified');
+        END;
+        """
+    )
+
+    # 7. Pricing Engine change proposals & history
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_price_changes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id INTEGER NOT NULL REFERENCES demo_order_listings(id) ON DELETE CASCADE,
+            old_price REAL NOT NULL,
+            new_price REAL NOT NULL CHECK(new_price > 0),
+            mode TEXT NOT NULL CHECK(mode IN ('automatic', 'manual')),
+            status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('applied', 'pending_review', 'rejected')),
+            reason TEXT NOT NULL,
+            actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            decided_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 8. Settlements
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_settlements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id INTEGER NOT NULL UNIQUE REFERENCES demo_order_listings(id) ON DELETE CASCADE,
+            total_units INTEGER NOT NULL,
+            gross_collected REAL NOT NULL,
+            actual_cost REAL NOT NULL,
+            platform_fee REAL NOT NULL,
+            net_distributable REAL NOT NULL,
+            payout_per_unit REAL NOT NULL,
+            simulated_pnl REAL NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'approved', 'settled')),
+            notes TEXT DEFAULT '',
+            reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            settled_at TEXT,
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 9. Isolated Simulation Lab runs (NEVER touches real orders/wallets/ledger)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS demo_simulation_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scenario_key TEXT NOT NULL,
+            label TEXT NOT NULL,
+            inputs_json TEXT NOT NULL,
+            results_json TEXT NOT NULL,
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 10. IMMUTABLE Master Admin Audit Log (append-only enforced via triggers!)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS master_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            actor_email TEXT NOT NULL,
+            action TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT DEFAULT '',
+            before_json TEXT DEFAULT '{}',
+            after_json TEXT DEFAULT '{}',
+            reason TEXT DEFAULT '',
+            approved INTEGER NOT NULL DEFAULT 1,
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_master_audit_no_update
+        BEFORE UPDATE ON master_audit_logs
+        BEGIN
+            SELECT RAISE(ABORT, 'master_audit_logs is immutable');
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_master_audit_no_delete
+        BEFORE DELETE ON master_audit_logs
+        BEGIN
+            SELECT RAISE(ABORT, 'master_audit_logs is immutable');
+        END;
+        """
+    )
+
+    # Grant admin/super_admin role if texlink108@gmail.com already exists (never invents a password)
+    conn.execute(
+        """
+        UPDATE users SET platform_role = 'admin', account_type = 'super_admin'
+        WHERE lower(email) = 'texlink108@gmail.com'
+        """
+    )
+
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_demo_listings_status ON demo_order_listings(order_state, trading_status)",
+        "CREATE INDEX IF NOT EXISTS idx_demo_milestones_listing ON demo_order_milestones(listing_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_demo_ledger_user ON demo_ledger(user_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_demo_trades_listing ON demo_trades(listing_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_demo_price_changes_listing ON demo_price_changes(listing_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_master_audit_created ON master_audit_logs(created_at)",
+    ):
+        conn.execute(stmt)
+
+
+def _mig_009_texlink4_platform(conn: sqlite3.Connection) -> None:
+    # 1. Enrich individual member_profiles for full professional profiles
+    for col_def in (
+        "headline TEXT DEFAULT ''",
+        "job_title TEXT DEFAULT ''",
+        "company_name TEXT DEFAULT ''",
+        "location TEXT DEFAULT ''",
+        "cover_url TEXT DEFAULT ''",
+        "experience_json TEXT DEFAULT '[]'",
+        "open_to TEXT DEFAULT ''",
+        "is_featured INTEGER NOT NULL DEFAULT 0",
+    ):
+        col_name = col_def.split()[0]
+        if not _col_exists(conn, "member_profiles", col_name):
+            conn.execute(f"ALTER TABLE member_profiles ADD COLUMN {col_def}")
+
+    # 2. Enrich community_posts for rich social feed (media, groups, reposts, visibility)
+    for col_def in (
+        "post_type TEXT NOT NULL DEFAULT 'update'",
+        "media_url TEXT DEFAULT ''",
+        "media_type TEXT DEFAULT ''",
+        "group_id INTEGER",
+        "original_post_id INTEGER",
+        "visibility TEXT NOT NULL DEFAULT 'public'",
+        "shares_count INTEGER NOT NULL DEFAULT 0",
+        "saves_count INTEGER NOT NULL DEFAULT 0",
+    ):
+        col_name = col_def.split()[0]
+        if not _col_exists(conn, "community_posts", col_name):
+            conn.execute(f"ALTER TABLE community_posts ADD COLUMN {col_def}")
+
+    if not _col_exists(conn, "community_comments", "parent_comment_id"):
+        conn.execute("ALTER TABLE community_comments ADD COLUMN parent_comment_id INTEGER")
+
+    # 3. Saved social posts
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS saved_posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            post_id INTEGER NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(user_id, post_id)
+        )
+        """
+    )
+
+    # 4. Professional Connections (mutual accept flow)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_connections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'accepted', 'declined', 'blocked')),
+            note TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            responded_at TEXT,
+            UNIQUE(requester_id, recipient_id)
+        )
+        """
+    )
+
+    # 5. Follows (users following users or organizations)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS follows (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            follower_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            target_type TEXT NOT NULL CHECK(target_type IN ('user', 'org')),
+            target_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(follower_user_id, target_type, target_id)
+        )
+        """
+    )
+
+    # 6. Direct 1-to-1 Messaging
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dm_conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_a_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            user_b_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            last_message_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_message_preview TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(user_a_id, user_b_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dm_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL REFERENCES dm_conversations(id) ON DELETE CASCADE,
+            sender_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            body TEXT NOT NULL,
+            attachment_doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            read_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 7. Professional Industry Groups
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS social_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE,
+            category TEXT NOT NULL DEFAULT 'general',
+            description TEXT DEFAULT '',
+            rules TEXT DEFAULT '',
+            cover_url TEXT DEFAULT '',
+            privacy TEXT NOT NULL DEFAULT 'public' CHECK(privacy IN ('public', 'private')),
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            members_count INTEGER NOT NULL DEFAULT 1,
+            posts_count INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS social_group_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id INTEGER NOT NULL REFERENCES social_groups(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('admin', 'moderator', 'member')),
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('pending', 'active', 'banned')),
+            joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(group_id, user_id)
+        )
+        """
+    )
+
+    # 8. Industry Media (News, Reports, Trends, Case Studies)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS media_articles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            summary TEXT DEFAULT '',
+            content TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'news' CHECK(category IN ('news', 'report', 'trend', 'case_study', 'interview', 'video')),
+            cover_url TEXT DEFAULT '',
+            external_media_url TEXT DEFAULT '',
+            tags TEXT DEFAULT '',
+            author_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            author_org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('draft', 'pending_review', 'published', 'archived', 'rejected')),
+            is_featured INTEGER NOT NULL DEFAULT 0,
+            views_count INTEGER NOT NULL DEFAULT 0,
+            likes_count INTEGER NOT NULL DEFAULT 0,
+            published_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS media_bookmarks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            article_id INTEGER NOT NULL REFERENCES media_articles(id) ON DELETE CASCADE,
+            is_like INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(user_id, article_id, is_like)
+        )
+        """
+    )
+
+    # 9. TEXLINK Academy (Courses, Lessons, Enrollments, Certificates)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS academy_courses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'manufacturing',
+            level TEXT NOT NULL DEFAULT 'beginner' CHECK(level IN ('beginner', 'intermediate', 'advanced')),
+            summary TEXT DEFAULT '',
+            description TEXT DEFAULT '',
+            cover_url TEXT DEFAULT '',
+            instructor_name TEXT DEFAULT '',
+            instructor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            duration_minutes INTEGER NOT NULL DEFAULT 60,
+            status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('draft', 'published', 'archived')),
+            is_featured INTEGER NOT NULL DEFAULT 0,
+            enrollments_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS academy_lessons (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            course_id INTEGER NOT NULL REFERENCES academy_courses(id) ON DELETE CASCADE,
+            sort_order INTEGER NOT NULL DEFAULT 1,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            video_url TEXT DEFAULT '',
+            duration_minutes INTEGER NOT NULL DEFAULT 10,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS academy_enrollments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            course_id INTEGER NOT NULL REFERENCES academy_courses(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            progress_pct INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'completed')),
+            certificate_code TEXT,
+            enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
+            completed_at TEXT,
+            UNIQUE(course_id, user_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS academy_lesson_progress (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            enrollment_id INTEGER NOT NULL REFERENCES academy_enrollments(id) ON DELETE CASCADE,
+            lesson_id INTEGER NOT NULL REFERENCES academy_lessons(id) ON DELETE CASCADE,
+            completed_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(enrollment_id, lesson_id)
+        )
+        """
+    )
+
+    # 10. Unified Individual & Company Verification Center
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS v4_verification_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            subject_type TEXT NOT NULL CHECK(subject_type IN ('user', 'org')),
+            subject_id INTEGER NOT NULL,
+            requested_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            tier TEXT NOT NULL DEFAULT 'standard' CHECK(tier IN ('standard', 'business', 'enterprise')),
+            notes TEXT DEFAULT '',
+            document_ids_json TEXT DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'under_review', 'approved', 'rejected')),
+            reviewer_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            reviewer_notes TEXT DEFAULT '',
+            reviewed_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 11. Advertising & Sponsorship Campaigns
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ad_campaigns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            headline TEXT NOT NULL,
+            body_text TEXT DEFAULT '',
+            cta_label TEXT DEFAULT 'عرض التفاصيل',
+            target_url TEXT DEFAULT '',
+            image_url TEXT DEFAULT '',
+            placement TEXT NOT NULL DEFAULT 'feed' CHECK(placement IN ('feed', 'directory', 'market', 'sidebar')),
+            target_roles TEXT DEFAULT '',
+            target_governorate TEXT DEFAULT '',
+            budget_egp REAL NOT NULL DEFAULT 0 CHECK(budget_egp >= 0),
+            billing_note TEXT DEFAULT 'فوترة مباشرة خارج المنصة (لا توجد بوابة دفع مفعلة)',
+            start_date TEXT DEFAULT '',
+            end_date TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('draft', 'pending_review', 'active', 'paused', 'rejected', 'completed')),
+            impressions_count INTEGER NOT NULL DEFAULT 0,
+            clicks_count INTEGER NOT NULL DEFAULT 0,
+            approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            admin_notes TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ad_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            campaign_id INTEGER NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE,
+            event_type TEXT NOT NULL CHECK(event_type IN ('impression', 'click')),
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            placement TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 12. Discovery / AI Query Logs (for analytics)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS discovery_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            query_text TEXT NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'all',
+            intent_detected TEXT DEFAULT '',
+            results_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # Indexes
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_saved_posts_user ON saved_posts(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_conn_users ON user_connections(requester_id, recipient_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_follows_target ON follows(target_type, target_id)",
+        "CREATE INDEX IF NOT EXISTS idx_follows_follower ON follows(follower_user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_dm_conv_users ON dm_conversations(user_a_id, user_b_id)",
+        "CREATE INDEX IF NOT EXISTS idx_dm_msg_conv ON dm_messages(conversation_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_groups_cat ON social_groups(category, is_active)",
+        "CREATE INDEX IF NOT EXISTS idx_group_members_user ON social_group_members(user_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_media_status ON media_articles(status, category, is_featured)",
+        "CREATE INDEX IF NOT EXISTS idx_academy_status ON academy_courses(status, category)",
+        "CREATE INDEX IF NOT EXISTS idx_ver_req_status ON v4_verification_requests(status, subject_type)",
+        "CREATE INDEX IF NOT EXISTS idx_ads_status_place ON ad_campaigns(status, placement)",
+        "CREATE INDEX IF NOT EXISTS idx_posts_group ON community_posts(group_id, status)",
+    ):
+        conn.execute(stmt)
+
+
+def _mig_010_texlink4_master(conn: sqlite3.Connection) -> None:
+    # 1. Views counter on community_posts + edit/pin support
+    if not _col_exists(conn, "community_posts", "views_count"):
+        conn.execute("ALTER TABLE community_posts ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0")
+
+    # 2. Polls inside feed posts
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS post_polls (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            post_id INTEGER NOT NULL UNIQUE REFERENCES community_posts(id) ON DELETE CASCADE,
+            question TEXT NOT NULL,
+            expires_at TEXT,
+            total_votes INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS poll_options (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            poll_id INTEGER NOT NULL REFERENCES post_polls(id) ON DELETE CASCADE,
+            option_text TEXT NOT NULL,
+            votes_count INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS poll_votes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            poll_id INTEGER NOT NULL REFERENCES post_polls(id) ON DELETE CASCADE,
+            option_id INTEGER NOT NULL REFERENCES poll_options(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(poll_id, user_id)
+        )
+        """
+    )
+
+    # 3. User Blocks (privacy & abuse prevention)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_blocks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            blocker_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            blocked_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            reason TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(blocker_user_id, blocked_user_id)
+        )
+        """
+    )
+
+    # 4. Unified Reports & Moderation Queue
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS v4_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reporter_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            target_type TEXT NOT NULL CHECK(target_type IN ('post', 'comment', 'user', 'company', 'group', 'event', 'message', 'article')),
+            target_id INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            details TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'reviewed', 'action_taken', 'dismissed')),
+            moderator_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            moderator_notes TEXT DEFAULT '',
+            action_taken TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            resolved_at TEXT
+        )
+        """
+    )
+
+    # 5. Business Inquiries (discovery-only, no payment/order execution)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS business_inquiries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            target_org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            listing_type TEXT NOT NULL DEFAULT 'company' CHECK(listing_type IN ('company', 'product', 'service')),
+            listing_id INTEGER,
+            subject TEXT NOT NULL,
+            message TEXT NOT NULL,
+            contact_email TEXT DEFAULT '',
+            contact_phone TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new', 'read', 'replied', 'closed')),
+            reply_text TEXT DEFAULT '',
+            replied_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            replied_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 6. Industry Events & Registrations
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            event_type TEXT NOT NULL DEFAULT 'networking' CHECK(event_type IN ('trade_event', 'exhibition', 'workshop', 'webinar', 'networking', 'training', 'conference')),
+            mode TEXT NOT NULL DEFAULT 'offline' CHECK(mode IN ('online', 'offline', 'hybrid')),
+            description TEXT DEFAULT '',
+            location TEXT DEFAULT '',
+            governorate TEXT DEFAULT '',
+            meeting_url TEXT DEFAULT '',
+            cover_url TEXT DEFAULT '',
+            start_datetime TEXT NOT NULL,
+            end_datetime TEXT DEFAULT '',
+            capacity INTEGER NOT NULL DEFAULT 100 CHECK(capacity > 0),
+            registered_count INTEGER NOT NULL DEFAULT 0,
+            organizer_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            organizer_org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('draft', 'published', 'cancelled', 'completed')),
+            is_featured INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS event_registrations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT 'registered' CHECK(status IN ('registered', 'attended', 'cancelled')),
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(event_id, user_id)
+        )
+        """
+    )
+
+    # 7. User Onboarding Preferences & Privacy Settings
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_preferences (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            language TEXT NOT NULL DEFAULT 'ar' CHECK(language IN ('ar', 'en')),
+            interests_json TEXT DEFAULT '[]',
+            industries_json TEXT DEFAULT '[]',
+            profile_visibility TEXT NOT NULL DEFAULT 'public' CHECK(profile_visibility IN ('public', 'authenticated', 'private')),
+            show_email INTEGER NOT NULL DEFAULT 0,
+            show_phone INTEGER NOT NULL DEFAULT 0,
+            allow_dm_from TEXT NOT NULL DEFAULT 'everyone' CHECK(allow_dm_from IN ('everyone', 'connections')),
+            onboarding_completed INTEGER NOT NULL DEFAULT 0,
+            deletion_requested INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # 8. Account & Platform Analytics Events (sanitized, no private DM text)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS analytics_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            event_name TEXT NOT NULL,
+            entity_type TEXT DEFAULT '',
+            entity_id INTEGER,
+            meta_json TEXT DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    # Indexes
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_poll_votes_poll ON poll_votes(poll_id)",
+        "CREATE INDEX IF NOT EXISTS idx_user_blocks_blocker ON user_blocks(blocker_user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_v4_reports_status ON v4_reports(status, target_type)",
+        "CREATE INDEX IF NOT EXISTS idx_biz_inq_org ON business_inquiries(target_org_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_biz_inq_sender ON business_inquiries(sender_user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_events_status_date ON events(status, start_datetime)",
+        "CREATE INDEX IF NOT EXISTS idx_event_regs_user ON event_registrations(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_analytics_name_date ON analytics_events(event_name, created_at)",
+    ):
+        conn.execute(stmt)
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("001", "add_user_token_version", _mig_001_user_token_version),
     ("002", "add_fk_and_query_indexes", _mig_002_fk_and_query_indexes),
@@ -376,6 +1223,9 @@ MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("005", "add_financing_uniqueness_and_agreement_fields", _mig_005_financing_uniqueness),
     ("006", "add_affiliate_campaigns_and_member_profiles", _mig_006_affiliate_campaigns_and_community_profiles),
     ("007", "add_texlink2_enhancements", _mig_007_texlink2_enhancements),
+    ("008", "add_master_control_center", _mig_008_master_control_center),
+    ("009", "add_texlink4_platform", _mig_009_texlink4_platform),
+    ("010", "add_texlink4_master", _mig_010_texlink4_master),
 ]
 
 
