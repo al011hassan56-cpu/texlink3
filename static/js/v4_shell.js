@@ -336,13 +336,13 @@ window.V4Shell = {
     this.refreshIcons();
   },
 
-  openAuth(mode = 'login') {
+  openAuth(mode = 'login', afterView = 'feed') {
     if (mode === 'login') {
       UI.openModal(this.t('تسجيل الدخول — TEXLINK 4.0', 'Login — TEXLINK 4.0'), `
         <div id="v4-auth-err"></div>
         <form id="v4-login-form">
-          <div class="form-field"><label>${this.t('البريد الإلكتروني', 'Email')}</label><input class="input" type="email" name="email" required /></div>
-          <div class="form-field"><label>${this.t('كلمة المرور', 'Password')}</label><input class="input" type="password" name="password" required /></div>
+          <div class="form-field"><label>${this.t('اسم المستخدم أو البريد الإلكتروني', 'Username or Email')}</label><input class="input" type="text" name="email" autocomplete="username" placeholder="mohamed" required /></div>
+          <div class="form-field"><label>${this.t('كلمة المرور', 'Password')}</label><input class="input" type="password" name="password" autocomplete="current-password" required /></div>
           <button class="btn btn-lime" style="width:100%;padding:12px;" type="submit">${this.t('دخول إلى المنصة', 'Sign In')}</button>
         </form>
         <div style="margin-top:12px;text-align:center;font-size:12.5px;">
@@ -356,7 +356,7 @@ window.V4Shell = {
           TexlinkAPI.setToken(res.access_token);
           await App.loadUser();
           UI.closeModal();
-          V4Shell.go('feed');
+          V4Shell.go(afterView || 'feed');
         } catch (err) {
           document.getElementById('v4-auth-err').innerHTML = `<div class="error-banner">${UI.esc(err.message)}</div>`;
         }
@@ -414,6 +414,14 @@ window.V4Shell = {
       ]);
     } catch (_) {}
 
+    if (window.location.pathname.startsWith('/admin')) {
+      if (App.user) this.go('admin4');
+      else {
+        this.renderLanding();
+        this.openAuth('login', 'admin4');
+      }
+      return;
+    }
     const rawHash = (window.location.hash || '').replace(/^#/, '');
     if (rawHash) {
       const [view, param] = rawHash.split('/');

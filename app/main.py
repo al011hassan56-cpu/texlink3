@@ -47,6 +47,42 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger("texlink")
 
 
+def _bootstrap_admin_from_env() -> None:
+    """Optionally bootstrap/update an admin account from environment variables only.
+    Never stores or hardcodes any password in source code.
+    """
+    import os
+    raw_id = (os.getenv("TEXLINK_ADMIN_USERNAME") or os.getenv("TEXLINK_ADMIN_EMAIL") or "").strip().lower()
+    raw_pw = os.getenv("TEXLINK_ADMIN_PASSWORD") or ""
+    if not raw_id or not raw_pw:
+        return
+    email = raw_id if "@" in raw_id else f"{raw_id}@texlink.eg"
+    display_name = os.getenv("TEXLINK_ADMIN_NAME", raw_id.split("@")[0].title()).strip() or "Admin"
+    from app.database import get_db
+    from app.security import hash_password
+    pw_hash = hash_password(raw_pw)
+    with get_db() as db:
+        existing = db.execute("SELECT id FROM users WHERE lower(email) = ?", (email,)).fetchone()
+        if existing:
+            db.execute(
+                """
+                UPDATE users
+                SET password_hash = ?, platform_role = 'admin', account_type = 'super_admin',
+                    is_verified = 1, is_active = 1, updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (pw_hash, existing["id"]),
+            )
+        else:
+            db.execute(
+                """
+                INSERT INTO users (full_name, email, phone, password_hash, platform_role, account_type, is_verified, is_active)
+                VALUES (?, ?, '', ?, 'admin', 'super_admin', 1, 1)
+                """,
+                (display_name, email, pw_hash),
+            )
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
@@ -55,6 +91,7 @@ async def lifespan(_app: FastAPI):
         seed_if_empty()
         from scripts.seed_v4 import seed_v4_if_empty
         seed_v4_if_empty()
+    _bootstrap_admin_from_env()
     yield
 
 
@@ -308,6 +345,11 @@ def _landing_stats() -> dict:
 
 @app.get("/", response_class=HTMLResponse)
 def serve_home(request: Request):
+    return templates.TemplateResponse(request, "index.html", {"stats": _landing_stats()})
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def serve_admin(request: Request):
     return templates.TemplateResponse(request, "index.html", {"stats": _landing_stats()})
 
 

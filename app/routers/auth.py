@@ -136,11 +136,16 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
 
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response):
-    email = payload.email.strip().lower()
+    identifier = payload.email.strip().lower()
     with get_db() as db:
-        row = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        row = db.execute("SELECT * FROM users WHERE lower(email) = ?", (identifier,)).fetchone()
+        if not row and "@" not in identifier:
+            row = db.execute(
+                "SELECT * FROM users WHERE lower(email) = ? OR lower(email) = ?",
+                (f"{identifier}@texlink.eg", f"{identifier}@texlink.local"),
+            ).fetchone()
         if not row or not verify_password(payload.password, row["password_hash"]):
-            raise HTTPException(status_code=401, detail="البريد الإلكتروني أو كلمة المرور غير صحيحة")
+            raise HTTPException(status_code=401, detail="اسم المستخدم/البريد الإلكتروني أو كلمة المرور غير صحيحة")
         if not row["is_active"]:
             raise HTTPException(status_code=403, detail="تم إيقاف هذا الحساب من قبل الإدارة")
 
@@ -151,7 +156,7 @@ def login(payload: LoginRequest, request: Request, response: Response):
             "USER_LOGIN",
             "user",
             row["id"],
-            f"email={email}",
+            f"email={row['email']}",
             request.client.host if request.client else "",
         )
         user_id = row["id"]
