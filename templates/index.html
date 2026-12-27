@@ -3,11 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TEXLINK | البيئة الصناعية الرقمية لصناعة الملابس والمنسوجات</title>
-  <meta name="description" content="TEXLINK — البيئة الصناعية الرقمية المتكاملة التي تجمع المصانع والموردين والبراندات والمشترين ومقدمي الخدمات لتحويل العلاقات والاحتياجات إلى أعمال فعلية." />
-  <meta property="og:title" content="TEXLINK 4.0 — Apparel & Textile Professional Network" />
-  <meta property="og:description" content="مصانع، موردون، براندات، منتجات وخدمات، مجتمعات، فعاليات، وأكاديمية متخصصة." />
+  <title>{{ page_title or 'TEXLINK | البيئة الصناعية الرقمية لصناعة الملابس والمنسوجات' }}</title>
+  <meta name="description" content="{{ page_desc or 'TEXLINK — البيئة الصناعية الرقمية المتكاملة التي تجمع المصانع والموردين والبراندات والمشترين ومقدمي الخدمات لتحويل العلاقات والاحتياجات إلى أعمال فعلية.' }}" />
+  <link rel="canonical" href="{{ canonical_url or 'https://texlink3.vercel.app/' }}" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:title" content="{{ page_title or 'TEXLINK — Digital Industrial Ecosystem for Apparel & Textiles' }}" />
+  <meta property="og:description" content="{{ page_desc or 'مصانع، موردون، براندات، منتجات وخدمات، مجتمعات، فعاليات، وأكاديمية متخصصة.' }}" />
   <meta property="og:type" content="website" />
+  <meta property="og:url" content="{{ canonical_url or 'https://texlink3.vercel.app/' }}" />
+  <meta property="og:site_name" content="TEXLINK" />
+  <meta property="og:image" content="{{ og_image or 'https://texlink3.vercel.app/favicon.svg' }}" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="{{ page_title or 'TEXLINK — Digital Industrial Ecosystem' }}" />
+  <meta name="twitter:description" content="{{ page_desc or 'البيئة الصناعية الرقمية لصناعة الملابس والمنسوجات.' }}" />
   <meta name="theme-color" content="#0F1115" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -15,10 +23,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
-  <link rel="stylesheet" href="/static/css/texlink.css?v=4.7" />
-  <link rel="stylesheet" href="/static/css/v4.css?v=4.7" />
+  <link rel="stylesheet" href="/static/css/texlink.css?v=4.8" />
+  <link rel="stylesheet" href="/static/css/v4.css?v=4.8" />
 </head>
 <body data-app-theme="light">
+  <a href="#main-content" class="skip-link">تخطي إلى المحتوى الرئيسي</a>
   <div id="app-root">
     <!-- Server-Rendered TEXLINK 4.0 Landing Page -->
     <header class="v4-topbar">
@@ -40,7 +49,7 @@
       </div>
     </header>
 
-    <main>
+    <main id="main-content" tabindex="-1">
       <section class="v4-hero">
         <div class="container v4-hero-conversion">
           <span class="hero-badge">TEXLINK • البيئة الصناعية الرقمية لقطاع الملابس والمنسوجات</span>
@@ -107,19 +116,45 @@
         </div>
       </section>
     </main>
+
+    <footer class="v4-footer" role="contentinfo">
+      <div class="container v4-footer-inner">
+        <div>
+          <strong>TEXLINK</strong>
+          <p>البيئة الصناعية الرقمية لربط المصانع والموردين والبراندات ومقدمي الخدمات في صناعة الملابس والمنسوجات.</p>
+        </div>
+        <nav aria-label="روابط عامة">
+          <a href="/feed">الموجز</a>
+          <a href="/directory">الدليل الصناعي</a>
+          <a href="/market">السوق والمنتجات</a>
+          <a href="/groups">المجتمعات</a>
+          <a href="/media">الإعلام الصناعي</a>
+          <a href="/academy">الأكاديمية</a>
+          <a href="/events">الفعاليات</a>
+          <a href="/ai">TEXLINK Intelligence</a>
+          <a href="/join">بوابات الانضمام</a>
+        </nav>
+      </div>
+    </footer>
   </div>
+
+  <noscript>
+    <div style="max-width:720px;margin:20px auto;padding:16px;border:1px solid #E4E7EC;border-radius:12px;font-family:sans-serif;">
+      تصفح صفحات TEXLINK العامة متاح عبر الروابط أعلاه، لكن التفاعل مع النماذج والموجز يتطلب تفعيل JavaScript.
+    </div>
+  </noscript>
 
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
   <div id="modal-root"></div>
 
-  <script src="/static/js/api.js?v=4.7"></script>
-  <script src="/static/js/components.js?v=4.7"></script>
-  <script src="/static/js/v4_social.js?v=4.7"></script>
-  <script src="/static/js/v4_modules.js?v=4.7"></script>
-  <script src="/static/js/v4_extra.js?v=4.7"></script>
-  <script src="/static/js/v4_growth.js?v=4.7"></script>
-  <script src="/static/js/v4_conversion.js?v=4.7"></script>
-  <script src="/static/js/v4_shell.js?v=4.7"></script>
+  <script src="/static/js/api.js?v=4.8" defer></script>
+  <script src="/static/js/components.js?v=4.8" defer></script>
+  <script src="/static/js/v4_social.js?v=4.8" defer></script>
+  <script src="/static/js/v4_modules.js?v=4.8" defer></script>
+  <script src="/static/js/v4_extra.js?v=4.8" defer></script>
+  <script src="/static/js/v4_growth.js?v=4.8" defer></script>
+  <script src="/static/js/v4_conversion.js?v=4.8" defer></script>
+  <script src="/static/js/v4_shell.js?v=4.8" defer></script>
   <script>
     window.App = window.App || {
       user: null,

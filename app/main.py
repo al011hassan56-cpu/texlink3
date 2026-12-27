@@ -8,7 +8,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from app.config import settings
@@ -122,6 +123,7 @@ if settings.ALLOWED_ORIGIN_REGEX:
 _cors_regex = f"^({'|'.join(_wildcard_regex_parts)})$" if _wildcard_regex_parts else None
 _allow_creds = not ("*" in _exact_origins)
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_exact_origins or (["*"] if (not _is_prod and not _cors_regex) else []),
@@ -177,7 +179,10 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if request.url.path.startswith("/static/") and response.status_code == 200:
-        response.headers.setdefault("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
+        if request.query_params.get("v"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers.setdefault("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
     if _is_prod:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -258,12 +263,77 @@ def pwa_manifest():
     )
 
 
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    '<rect width="64" height="64" rx="16" fill="#0F1115"/>'
+    '<path d="M12 18H52M32 18V50M20 35H44" stroke="#B8F135" stroke-width="6" stroke-linecap="round"/>'
+    '<circle cx="46" cy="46" r="6" fill="#10B981"/></svg>'
+)
+
+_PUBLIC_ROUTE_META: dict[str, tuple[str, str]] = {
+    "/": (
+        "TEXLINK | البيئة الصناعية الرقمية لصناعة الملابس والمنسوجات",
+        "TEXLINK — البيئة الصناعية الرقمية المتكاملة التي تجمع المصانع والموردين والبراندات والمشترين ومقدمي الخدمات لتحويل العلاقات والاحتياجات إلى أعمال فعلية.",
+    ),
+    "/feed": (
+        "الموجز المهني | TEXLINK",
+        "موجز صناعة الملابس والمنسوجات — نقاشات المصانع، الموردين، البراندات، وطلبات التصنيع.",
+    ),
+    "/directory": (
+        "الدليل الصناعي للمصانع والموردين | TEXLINK",
+        "ابحث في دليل المصانع، موردي الأقمشة والغزول، البراندات، ومقدمي الخدمات المساندة حسب المحافظة والتخصص.",
+    ),
+    "/market": (
+        "السوق والمنتجات والخدمات الصناعية | TEXLINK",
+        "اكتشف الأقمشة والخامات والخدمات المساندة وأرسل استفسارات أعمال مباشرة للموردين والمصانع.",
+    ),
+    "/groups": (
+        "المجتمعات المهنية | TEXLINK",
+        "انضم إلى مجموعات متخصصة لمصنّعي الملابس، موردي الأقمشة، مؤسسي البراندات، ومهندسي الجودة.",
+    ),
+    "/media": (
+        "الإعلام الصناعي وتقارير السوق | TEXLINK",
+        "مقالات وأدلة عملية وتقارير حول صناعة الملابس والمنسوجات وتوريد الخامات والجودة.",
+    ),
+    "/academy": (
+        "أكاديمية TEXLINK للتدريب الصناعي | TEXLINK",
+        "دورات مجانية وشهادات إتمام في تأسيس البراندات، توريد الأقمشة، وفحص الجودة.",
+    ),
+    "/events": (
+        "الفعاليات والمعارض الصناعية | TEXLINK",
+        "تابع ملتقيات وورش عمل ومعارض صناعة الملابس والمنسوجات وسجّل حضورك.",
+    ),
+    "/ai": (
+        "TEXLINK Intelligence — البحث الصناعي الذكي",
+        "مساعد بحث بالعربية والإنجليزية مرتبط بقاعدة بيانات الدليل الصناعي دون اختلاق أي بيانات.",
+    ),
+    "/search": (
+        "البحث الموحد | TEXLINK",
+        "ابحث في المصانع والشركات والأشخاص والمنتجات والخدمات والمقالات والفعاليات.",
+    ),
+    "/join": (
+        "بوابات الانضمام المتخصصة | TEXLINK",
+        "اختر دورك في صناعة الملابس والمنسوجات واكتشف قيمتك داخل منظومة TEXLINK.",
+    ),
+}
+
+
+@app.get("/favicon.svg")
+@app.get("/favicon.ico")
+def serve_favicon():
+    return Response(
+        content=_FAVICON_SVG,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=604800, immutable"},
+    )
+
+
 @app.get("/sw.js")
 def pwa_service_worker():
     from fastapi.responses import PlainTextResponse
-    js = """// TEXLINK 4.0 Safe Static-Only Service Worker (never caches private API/auth responses)
-const CACHE = 'texlink-v4-static-1';
-const ASSETS = ['/static/css/texlink.css?v=4.0', '/static/css/v4.css?v=4.1'];
+    js = """// TEXLINK Safe Static-Only Service Worker (never caches private API/auth responses)
+const CACHE = 'texlink-v4-static-8';
+const ASSETS = ['/static/css/texlink.css?v=4.8', '/static/css/v4.css?v=4.8', '/favicon.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
   self.skipWaiting();
@@ -275,32 +345,33 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/')) return;
-  if (url.pathname.startsWith('/static/')) {
+  if (url.pathname.startsWith('/static/') || url.pathname === '/favicon.svg') {
     e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request)));
   }
 });
 """
-    return PlainTextResponse(js, media_type="application/javascript")
+    return PlainTextResponse(js, media_type="application/javascript", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/robots.txt")
-def robots_txt():
+def robots_txt(request: Request):
     from fastapi.responses import PlainTextResponse
+    base = str(request.base_url).rstrip("/")
     return PlainTextResponse(
-        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /app\nSitemap: /sitemap.xml\n",
+        f"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /app\nDisallow: /admin\nSitemap: {base}/sitemap.xml\n",
         media_type="text/plain",
+        headers={"Cache-Control": "public, max-age=3600"},
     )
 
 
 @app.get("/sitemap.xml")
 def sitemap_xml(request: Request):
     from html import escape as xml_escape
-    from fastapi.responses import Response
     base = str(request.base_url).rstrip("/")
-    urls = [f"{base}/"]
+    urls = [f"{base}{p}" for p in _PUBLIC_ROUTE_META.keys()]
     xml_items = "".join(f"<url><loc>{xml_escape(u, quote=True)}</loc></url>" for u in urls)
     xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{xml_items}</urlset>'
-    return Response(content=xml, media_type="application/xml")
+    return Response(content=xml, media_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/api/health")
@@ -318,37 +389,55 @@ def health_check():
     }
 
 
-def _landing_stats() -> dict:
-    try:
-        from app.database import get_db
-        with get_db() as db:
-            def _c(q: str) -> int:
-                return int(db.execute(q).fetchone()["c"])
-            return {
-                "companies": _c("SELECT COUNT(*) AS c FROM organizations WHERE is_active = 1"),
-                "professionals": _c("SELECT COUNT(*) AS c FROM users WHERE is_active = 1"),
-                "products": _c("SELECT COUNT(*) AS c FROM catalog_items WHERE is_public = 1"),
-                "posts": _c("SELECT COUNT(*) AS c FROM community_posts WHERE status = 'published'"),
-                "groups": _c("SELECT COUNT(*) AS c FROM social_groups WHERE is_active = 1"),
-                "courses": _c("SELECT COUNT(*) AS c FROM academy_courses WHERE status = 'published'"),
-                "articles": _c("SELECT COUNT(*) AS c FROM media_articles WHERE status = 'published'"),
-                "events": _c("SELECT COUNT(*) AS c FROM events WHERE status = 'published'"),
-            }
-    except Exception:
-        return {"companies": 0, "professionals": 0, "products": 0, "posts": 0, "groups": 0, "courses": 0, "articles": 0, "events": 0}
+def _render_shell(request: Request, route_key: str = "/"):
+    base = str(request.base_url).rstrip("/")
+    title, desc = _PUBLIC_ROUTE_META.get(route_key, _PUBLIC_ROUTE_META["/"])
+    canonical = f"{base}{request.url.path}"
+    return templates.TemplateResponse(
+        request,
+        "index.html",
+        {
+            "page_title": title,
+            "page_desc": desc,
+            "canonical_url": canonical,
+            "og_image": f"{base}/favicon.svg",
+            "initial_path": request.url.path,
+        },
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
 def serve_home(request: Request):
-    return templates.TemplateResponse(request, "index.html", {"stats": _landing_stats()})
+    return _render_shell(request, "/")
 
 
 @app.get("/admin", response_class=HTMLResponse)
 def serve_admin(request: Request):
-    return templates.TemplateResponse(request, "index.html", {"stats": _landing_stats()})
+    return _render_shell(request, "/")
 
 
 @app.get("/app", response_class=HTMLResponse)
 @app.get("/app/{path:path}", response_class=HTMLResponse)
 def serve_workspace(request: Request, path: str = ""):
-    return templates.TemplateResponse(request, "index.html", {"stats": _landing_stats()})
+    return _render_shell(request, "/")
+
+
+@app.get("/feed", response_class=HTMLResponse)
+@app.get("/directory", response_class=HTMLResponse)
+@app.get("/market", response_class=HTMLResponse)
+@app.get("/groups", response_class=HTMLResponse)
+@app.get("/groups/{item_id}", response_class=HTMLResponse)
+@app.get("/media", response_class=HTMLResponse)
+@app.get("/media/{item_id}", response_class=HTMLResponse)
+@app.get("/academy", response_class=HTMLResponse)
+@app.get("/academy/{item_id}", response_class=HTMLResponse)
+@app.get("/events", response_class=HTMLResponse)
+@app.get("/events/{item_id}", response_class=HTMLResponse)
+@app.get("/ai", response_class=HTMLResponse)
+@app.get("/search", response_class=HTMLResponse)
+@app.get("/join", response_class=HTMLResponse)
+@app.get("/join/{slug}", response_class=HTMLResponse)
+@app.get("/company/{item_id}", response_class=HTMLResponse)
+def serve_public_spa_routes(request: Request, item_id: str = "", slug: str = ""):
+    first_seg = "/" + request.url.path.strip("/").split("/")[0]
+    return _render_shell(request, first_seg if first_seg in _PUBLIC_ROUTE_META else "/")

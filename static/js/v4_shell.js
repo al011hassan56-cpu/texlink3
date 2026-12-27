@@ -518,10 +518,18 @@ window.V4Shell = {
       }
       return;
     }
+    const known = new Set(['feed', 'profile', 'company', 'network', 'messages', 'directory', 'market', 'groups', 'media', 'academy', 'events', 'search', 'notifications', 'inquiries', 'company_dash', 'settings', 'ai', 'verification', 'ads', 'analytics', 'join', 'growth', 'growth_admin', 'admin4']);
+    const cleanPath = (window.location.pathname || '/').replace(/^\/+|\/+$/g, '');
+    if (cleanPath && cleanPath !== 'app') {
+      const [pView, pParam] = cleanPath.split('/');
+      if (known.has(pView)) {
+        this.go(pView, pParam ? (Number(pParam) || pParam) : null);
+        return;
+      }
+    }
     const rawHash = (window.location.hash || '').replace(/^#/, '');
     if (rawHash) {
       const [view, param] = rawHash.split('/');
-      const known = new Set(['feed', 'profile', 'company', 'network', 'messages', 'directory', 'market', 'groups', 'media', 'academy', 'events', 'search', 'notifications', 'inquiries', 'company_dash', 'settings', 'ai', 'verification', 'ads', 'analytics', 'join', 'growth', 'growth_admin', 'admin4']);
       if (known.has(view)) {
         this.go(view, param ? Number(param) || param : null);
         return;
