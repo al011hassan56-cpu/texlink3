@@ -115,12 +115,17 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
 
     schema_lines = [
         "-- TEXLINK PostgreSQL Schema (auto-exported from SQLite, read-only, Neon-compatible)",
-        "-- Apply order: 1) postgres_schema.sql  2) postgres_data.sql  3) postgres_constraints.sql  4) pg_verify_counts.sql",
+        "-- Apply order: 1) postgres_schema.sql  2) postgres_data.sql  3) postgres_constraints.sql  4) postgres_triggers.sql  5) pg_verify_counts.sql",
         "BEGIN;",
         "",
     ]
     constraint_lines = [
         "-- TEXLINK PostgreSQL Deferred Foreign Key Constraints (Neon-compatible, no superuser required)",
+        "BEGIN;",
+        "",
+    ]
+    trigger_lines = [
+        "-- TEXLINK PostgreSQL Immutability Triggers (PL/pgSQL translated from SQLite triggers)",
         "BEGIN;",
         "",
     ]
@@ -228,6 +233,37 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
             )
             unique_constraints_exported += 1
 
+    # Export case-insensitive UNIQUE index for SQLite UNIQUE COLLATE NOCASE columns (e.g. users.email)
+    for table in ordered_tables:
+        trow = cur.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+        tsql = (trow[0] or "") if trow else ""
+        for line in tsql.splitlines():
+            u = line.upper()
+            if "COLLATE NOCASE" in u and "UNIQUE" in u:
+                col_match = re.match(r'\s*"?([a-zA-Z0-9_]+)"?\s+', line)
+                if col_match:
+                    cname = col_match.group(1)
+                    idx_n = f"uq_{table}_{cname}_lower"[:63]
+                    schema_lines.append(
+                        f'CREATE UNIQUE INDEX IF NOT EXISTS {pg_quote_ident(idx_n)} ON {pg_quote_ident(table)} (LOWER({pg_quote_ident(cname)}));'
+                    )
+                    unique_constraints_exported += 1
+
+    # Export SQLite immutability triggers -> PostgreSQL PL/pgSQL
+    triggers_exported = 0
+    from app.pg_adapter import translate_sqlite_to_pg as _xlate_pg
+    for trg_name, tbl_name, trg_sql in cur.execute(
+        "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger' ORDER BY name"
+    ).fetchall():
+        if not trg_sql:
+            continue
+        pg_trg = _xlate_pg(trg_sql)
+        if pg_trg and "RETURNS trigger" in pg_trg:
+            trigger_lines.append(f"-- Trigger: {trg_name} ON {tbl_name}")
+            trigger_lines.append(pg_trg.rstrip(";") + ";")
+            trigger_lines.append("")
+            triggers_exported += 1
+
     indexes = cur.execute(
         "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name"
     ).fetchall()
@@ -238,6 +274,7 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
         schema_lines.append(idx_sql + ";")
     schema_lines.extend(["", "COMMIT;", ""])
     constraint_lines.extend(["", "COMMIT;", ""])
+    trigger_lines.extend(["COMMIT;", ""])
     data_lines.extend(["COMMIT;", ""])
 
     if verify_unions:
@@ -253,6 +290,9 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
     constraints_file = out_path / "postgres_constraints.sql"
     constraints_file.write_text("\n".join(constraint_lines), encoding="utf-8")
 
+    triggers_file = out_path / "postgres_triggers.sql"
+    triggers_file.write_text("\n".join(trigger_lines), encoding="utf-8")
+
     verify_file = out_path / "pg_verify_counts.sql"
     verify_file.write_text("\n".join(verify_lines) + "\n", encoding="utf-8")
 
@@ -267,9 +307,11 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
         "unique_indexes": unique_constraints_exported,
         "indexes": len(indexes),
         "foreign_keys": total_fks,
+        "triggers": triggers_exported,
         "rows_exported": total_rows,
         "schema_file": str(schema_file),
         "constraints_file": str(constraints_file),
+        "triggers_file": str(triggers_file),
         "verify_file": str(verify_file),
         "data_file": str(data_file) if data_file else None,
     }
@@ -285,13 +327,14 @@ def main():
     result = export_sqlite(args.db, args.out, include_data=not args.schema_only)
     print(
         f"Export complete: tables={result['tables']}, unique_indexes={result['unique_indexes']}, "
-        f"indexes={result['indexes']}, fks={result['foreign_keys']}, rows={result['rows_exported']}"
+        f"indexes={result['indexes']}, fks={result['foreign_keys']}, triggers={result['triggers']}, rows={result['rows_exported']}"
     )
     print(f"  1. Schema:      {result['schema_file']}")
     if result["data_file"]:
         print(f"  2. Data:        {result['data_file']}")
     print(f"  3. Constraints: {result['constraints_file']}")
-    print(f"  4. Verify:      {result['verify_file']}")
+    print(f"  4. Triggers:    {result['triggers_file']}")
+    print(f"  5. Verify:      {result['verify_file']}")
 
 
 if __name__ == "__main__":
