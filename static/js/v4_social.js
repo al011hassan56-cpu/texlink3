@@ -122,7 +122,8 @@ window.V4Social = {
         <div class="v4-post-body">${UI.esc(heroCopy.description)}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
           <button type="button" class="btn btn-lime btn-sm" style="padding:10px 18px;font-weight:900;" onclick="V4Conversion.openOrderModal('pinned_post')">${UI.esc(heroCopy.cta)}</button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="V4Modules.dirFilter.org_type='factory';V4Shell.go('directory')">${V4Shell.t('تصفح المصانع', 'Browse Factories')}</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="V4Shell.go('directory')">${V4Shell.t('الدليل الصناعي', 'Directory')}</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="V4Shell.go('market')">${V4Shell.t('السوق والمنتجات', 'Market')}</button>
         </div>
       </article>
     ` : '';

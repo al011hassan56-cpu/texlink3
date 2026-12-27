@@ -278,10 +278,10 @@ window.V4Shell = {
     const copy = (window.V4Conversion && V4Conversion.getHeroCopy)
       ? V4Conversion.getHeroCopy()
       : {
-          headline: this.t('عندك طلبية ملابس ومش لاقي مصنع؟', 'Have a clothing order and cannot find a factory?'),
-          description: this.t('ابعت نوع القطعة والكمية وميعاد التسليم، وهنراجع طلبك ونرشحلك المناسب على واتساب.', 'Send the garment type, quantity, and delivery date. We review your request and share suitable options on WhatsApp.'),
-          cta: this.t('ابعت طلبيتك مجاناً', 'Send Your Order Free'),
-          secondary: this.t('عندك مصنع أو بتورّد خامات؟ سجّل هنا', 'Own a factory or supply fabrics? Register here'),
+          headline: this.t('البيئة الصناعية الرقمية التي تجمع أطراف صناعة الملابس في مكان واحد', 'The digital industrial ecosystem uniting the apparel industry in one place'),
+          description: this.t('منظومة متكاملة تربط المصانع والموردين والبراندات والمشترين ومقدمي الخدمات — من اكتشاف الفرص وبناء العلاقات إلى تحويل احتياجات التصنيع والتوريد إلى أعمال فعلية.', 'An integrated ecosystem connecting factories, suppliers, brands, buyers, and service providers — turning needs and capabilities into real business.'),
+          cta: this.t('ابعت طلب تصنيع مجاناً', 'Send Manufacturing Request Free'),
+          secondary: this.t('عندك مصنع أو تورّد خامات أو خدمات؟ سجّل منشأتك أو حسابك المهني', 'Own a factory, supply fabrics, or offer services? Register here'),
         };
 
     document.getElementById('app-root').innerHTML = `
@@ -294,7 +294,7 @@ window.V4Shell = {
           <div class="v4-icon-actions">
             <button type="button" class="v4-lang-btn" onclick="V4Shell.toggleLang()">${this.lang === 'ar' ? 'EN' : 'AR'}</button>
             <button type="button" class="btn btn-nav-ghost btn-sm" onclick="V4Shell.openAuth('login')">${this.t('دخول', 'Login')}</button>
-            <button type="button" class="btn btn-lime btn-sm" style="padding:7px 14px;" onclick="window.V4Conversion ? V4Conversion.openOrderModal('topbar') : V4Shell.openAuth('signup')">${this.t('ابعت طلبيتك', 'Send Order')}</button>
+            <button type="button" class="btn btn-lime btn-sm" style="padding:7px 14px;" onclick="window.V4Conversion ? V4Conversion.openOrderModal('topbar') : V4Shell.openAuth('signup')">${this.t('طلب تصنيع', 'Order')}</button>
           </div>
         </div>
         <nav class="v4-desktop-nav" aria-label="Primary Navigation">
@@ -308,12 +308,13 @@ window.V4Shell = {
       </header>
       <section class="v4-hero">
         <div class="container v4-hero-conversion">
-          <span class="hero-badge">${this.t('TEXLINK • شبكة تشغيل صناعة الملابس والمنسوجات', 'TEXLINK • Apparel & Textile Operations Network')}</span>
+          <span class="hero-badge">${this.t('TEXLINK • البيئة الصناعية الرقمية لقطاع الملابس والمنسوجات', 'TEXLINK • Digital Industrial Ecosystem for Apparel & Textiles')}</span>
           <h1 class="v4-hero-title" id="tl-hero-title">${UI.esc(copy.headline)}</h1>
           <p class="v4-hero-sub" id="tl-hero-desc">${UI.esc(copy.description)}</p>
           <div class="v4-hero-cta">
-            <button type="button" id="tl-hero-cta" class="btn btn-lime" style="padding:13px 26px;font-size:15px;font-weight:900;" onclick="V4Conversion.openOrderModal('hero')">${UI.esc(copy.cta)}</button>
-            <button type="button" class="btn btn-nav-ghost" style="padding:12px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.22)!important;" onclick="V4Modules.dirFilter.org_type='factory';V4Shell.go('directory')">${this.t('تصفح المصانع', 'Browse Factories')}</button>
+            <button type="button" id="tl-hero-cta" class="btn btn-lime" style="padding:13px 24px;font-size:14.5px;font-weight:900;" onclick="V4Conversion.openOrderModal('hero')">${UI.esc(copy.cta)}</button>
+            <button type="button" class="btn btn-nav-ghost" style="padding:12px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.22)!important;" onclick="V4Shell.go('directory')">${this.t('استكشف الدليل الصناعي', 'Explore Directory')}</button>
+            <button type="button" class="btn btn-nav-ghost" style="padding:12px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.22)!important;" onclick="V4Shell.go('market')">${this.t('السوق والمنتجات', 'Market & Products')}</button>
           </div>
           <div style="margin-top:14px;">
             <a href="#signup" id="tl-hero-secondary" style="color:#B8F135;font-size:13px;font-weight:700;text-decoration:underline;" onclick="V4Shell.openAuth('signup');return false;">${UI.esc(copy.secondary)}</a>
@@ -321,11 +322,50 @@ window.V4Shell = {
         </div>
       </section>
       <section class="container section-pad">
-        <h2 style="font-size:20px;font-weight:900;margin:0 0 14px;">${this.t('إزاي بنشتغل؟', 'How It Works')}</h2>
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 6px;">${this.t('ثلاثة أبعاد لمنظومة صناعية واحدة', 'Three Dimensions of One Industrial Ecosystem')}</h2>
+        <p style="font-size:13.5px;color:var(--tl-muted);margin:0 0 14px;">${this.t('TEXLINK لا تقتصر على البحث عن مصنع أو النشر الاجتماعي — بل تجمع التواصل والاكتشاف والعمليات في بيئة عمل متصلة.', 'TEXLINK brings connectivity, opportunity discovery, and industrial operations together in one connected workspace.')}</p>
+        <div class="v4-pillars-grid" style="margin-bottom:28px;">
+          <article class="v4-feature-card v4-pillar-card">
+            <span class="v4-pillar-tag">01 • Industrial Connectivity</span>
+            <h3>${this.t('الربط الصناعي', 'Industrial Connectivity')}</h3>
+            <p>${this.t('موجز مهني، مجتمعات تخصصية، وشبكة علاقات مباشرة تجمع المصنّع والمورد وصاحب البراند والخبراء.', 'Professional feed, specialized groups, and direct relationships uniting every industry participant.')}</p>
+          </article>
+          <article class="v4-feature-card v4-pillar-card">
+            <span class="v4-pillar-tag">02 • Business Opportunities</span>
+            <h3>${this.t('الفرص التجارية', 'Business Opportunities')}</h3>
+            <p>${this.t('دليل المصانع والموردين، اكتشاف المنتجات والخدمات المساندة، وبحث ذكي عبر TEXLINK Intelligence.', 'Factory & supplier directory, product and service discovery, and TEXLINK Intelligence search.')}</p>
+          </article>
+          <article class="v4-feature-card v4-pillar-card">
+            <span class="v4-pillar-tag">03 • Industrial Operations</span>
+            <h3>${this.t('العمليات الصناعية', 'Industrial Operations')}</h3>
+            <p>${this.t('تحويل احتياجات التصنيع والتوريد من مجرد فكرة أو طلب إلى مراجعة فنية وترشيحات وعمليات فعلية.', 'Turn manufacturing and sourcing needs into reviewed opportunities and real operations.')}</p>
+          </article>
+        </div>
+
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 14px;">${this.t('مكانك ودورك داخل TEXLINK', 'Your Role Inside TEXLINK')}</h2>
+        <div class="v4-roles-grid" style="margin-bottom:28px;">
+          <article class="v4-feature-card" style="cursor:pointer;" onclick="V4Modules.dirFilter.org_type='factory';V4Shell.go('directory')"><h3>${this.t('المصانع والورش', 'Factories & Workshops')}</h3><p>${this.t('اعرض قدراتك الإنتاجية وتخصصاتك واستقبل طلبات واستفسارات التصنيع.', 'Showcase production capacity and receive manufacturing inquiries.')}</p></article>
+          <article class="v4-feature-card" style="cursor:pointer;" onclick="V4Modules.dirFilter.org_type='supplier';V4Shell.go('directory')"><h3>${this.t('موردو الأقمشة والغزول والخامات', 'Fabric, Yarn & Material Suppliers')}</h3><p>${this.t('اعرض كتالوج الخامات بالمواصفات والـ MOQ للوصول المباشر للمصانع والبراندات.', 'List materials with specs and MOQ directly for factories and brands.')}</p></article>
+          <article class="v4-feature-card" style="cursor:pointer;" onclick="V4Modules.dirFilter.org_type='brand';V4Shell.go('directory')"><h3>${this.t('أصحاب البراندات والعلامات التجارية', 'Clothing Brands')}</h3><p>${this.t('اكتشف المصانع وموردي الخامات وابعت احتياجك التصنيعي بوضوح.', 'Discover factories and suppliers and submit clear manufacturing requests.')}</p></article>
+          <article class="v4-feature-card" style="cursor:pointer;" onclick="V4Modules.dirFilter.org_type='wholesaler';V4Shell.go('directory')"><h3>${this.t('المشترون وتجار الجملة', 'Buyers & Wholesalers')}</h3><p>${this.t('تواصل مباشرة مع مصادر التوريد والمصانع في مختلف المحافظات.', 'Connect directly with sourcing partners across governorates.')}</p></article>
+          <article class="v4-feature-card" style="cursor:pointer;" onclick="V4Modules.dirFilter.org_type='service_provider';V4Shell.go('directory')"><h3>${this.t('مقدمو الخدمات المساندة', 'Service Providers')}</h3><p>${this.t('صباغة، طباعة، تطريز، باترون، فحص جودة QC، تغليف، وشحن.', 'Dyeing, printing, embroidery, patterns, QC, packaging, and logistics.')}</p></article>
+          <article class="v4-feature-card" style="cursor:pointer;" onclick="V4Shell.go('feed')"><h3>${this.t('المصممون والخبراء', 'Designers & Industry Experts')}</h3><p>${this.t('ابنِ حضورك المهني، شارك خبرتك، وتواصل مع أطراف الصناعة.', 'Build your profile, share expertise, and connect across the industry.')}</p></article>
+        </div>
+
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 12px;">${this.t('أجزاء البيئة الصناعية الواحدة', 'One Connected Ecosystem')}</h2>
+        <div class="v4-eco-strip" style="margin-bottom:28px;">
+          <button type="button" class="v4-eco-pill" onclick="V4Shell.go('feed')">${this.t('الموجز المهني', 'Feed')}</button>
+          <button type="button" class="v4-eco-pill" onclick="V4Shell.go('directory')">${this.t('دليل المصانع والشركات', 'Directory')}</button>
+          <button type="button" class="v4-eco-pill" onclick="V4Shell.go('market')">${this.t('السوق والمنتجات', 'Market & Products')}</button>
+          <button type="button" class="v4-eco-pill" onclick="V4Shell.go('market')">${this.t('الخدمات الصناعية', 'Services')}</button>
+          <button type="button" class="v4-eco-pill" onclick="V4Shell.go('ai')">TEXLINK Intelligence</button>
+        </div>
+
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 14px;">${this.t('إزاي نحوّل احتياجك إلى عمل فعلي؟', 'How Needs Turn Into Real Work')}</h2>
         <div class="v4-how-grid">
-          <article class="v4-feature-card"><div class="v4-step-num">1</div><h3>${this.t('ابعت طلبك', 'Send Your Request')}</h3><p>${this.t('حدد نوع القطعة والكمية وميعاد التسليم المطلوب بدون الحاجة لإنشاء حساب.', 'Share the garment type, quantity, and target delivery date without creating an account.')}</p></article>
-          <article class="v4-feature-card"><div class="v4-step-num">2</div><h3>${this.t('بنراجع احتياجاتك', 'We Review Your Needs')}</h3><p>${this.t('نفهم مواصفات التصنيع والكميات المناسبة لطلبيتك.', 'We understand your manufacturing specifications and requirements.')}</p></article>
-          <article class="v4-feature-card"><div class="v4-step-num">3</div><h3>${this.t('نرشحلك وانت تقرر', 'We Recommend, You Decide')}</h3><p>${this.t('تتعرف على الخيارات المناسبة وتتواصل وتختار بنفسك.', 'Explore suitable options and choose the right partner yourself.')}</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">1</div><h3>${this.t('ابعت احتياجك', 'Share Your Need')}</h3><p>${this.t('حدد نوع القطعة والكمية وميعاد التسليم المطلوب بدون الحاجة لإنشاء حساب.', 'Share the garment type, quantity, and target delivery date without creating an account.')}</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">2</div><h3>${this.t('بنراجع التفاصيل', 'We Review Details')}</h3><p>${this.t('نفهم مواصفات التصنيع أو التوريد المطلوبة بدقة.', 'We review your manufacturing or sourcing requirements carefully.')}</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">3</div><h3>${this.t('نرشحلك وانت تقرر', 'We Recommend, You Decide')}</h3><p>${this.t('تتعرف على الخيارات المناسبة داخل المنظومة وتختار بنفسك.', 'Explore suitable partners in the ecosystem and choose yourself.')}</p></article>
         </div>
       </section>
     `;

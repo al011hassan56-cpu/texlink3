@@ -79,10 +79,13 @@ class TestTexlinkConversion(unittest.TestCase):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         html = r.text
-        self.assertIn("عندك طلبية ملابس ومش لاقي مصنع؟", html)
-        self.assertIn("ابعت طلبيتك مجاناً", html)
-        self.assertIn("عندك مصنع أو بتورّد خامات؟ سجّل هنا", html)
-        self.assertIn("إزاي بنشتغل؟", html)
+        self.assertIn("البيئة الصناعية الرقمية التي تجمع أطراف صناعة الملابس في مكان واحد", html)
+        self.assertIn("ابعت طلب تصنيع مجاناً", html)
+        self.assertIn("الربط الصناعي", html)
+        self.assertIn("الفرص التجارية", html)
+        self.assertIn("العمليات الصناعية", html)
+        self.assertIn("TEXLINK Intelligence", html)
+        self.assertIn("مكانك ودورك داخل TEXLINK", html)
         self.assertNotIn("maximum-scale=1.0", html)
         # Old landing stat counters removed from homepage
         self.assertNotIn("hero-metrics", html)

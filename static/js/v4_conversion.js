@@ -80,13 +80,13 @@ window.V4Conversion = {
     const variant = this.getVariant();
     const isEn = window.V4Shell && V4Shell.lang === 'en';
     const headline = variant === 'B'
-      ? (isEn ? 'Before paying a factory deposit, compare more than one option' : 'قبل ما تدفع عربون لمصنع، قارن بين أكتر من ترشيح')
-      : (isEn ? 'Have a clothing order and cannot find a factory?' : 'عندك طلبية ملابس ومش لاقي مصنع؟');
+      ? (isEn ? 'Have a clothing order — or production and sourcing capacity? Start in one place' : 'عندك طلبية ملابس؟ أو قدرات تصنيع وتوريد؟ ابدأ من مكان واحد')
+      : (isEn ? 'The digital industrial ecosystem uniting the apparel industry in one place' : 'البيئة الصناعية الرقمية التي تجمع أطراف صناعة الملابس في مكان واحد');
     const description = isEn
-      ? 'Send the garment type, quantity, and delivery date. We review your request and share suitable options on WhatsApp.'
-      : 'ابعت نوع القطعة والكمية وميعاد التسليم، وهنراجع طلبك ونرشحلك المناسب على واتساب.';
-    const cta = isEn ? 'Send Your Order Free' : 'ابعت طلبيتك مجاناً';
-    const secondary = isEn ? 'Own a factory or supply fabrics? Register here' : 'عندك مصنع أو بتورّد خامات؟ سجّل هنا';
+      ? 'An integrated ecosystem connecting factories, suppliers, brands, buyers, and service providers — from discovering opportunities and building relationships to turning manufacturing and sourcing needs into real business.'
+      : 'منظومة متكاملة تربط المصانع والموردين والبراندات والمشترين ومقدمي الخدمات — من اكتشاف الفرص وبناء العلاقات إلى تحويل احتياجات التصنيع والتوريد إلى أعمال فعلية.';
+    const cta = isEn ? 'Send Manufacturing Request Free' : 'ابعت طلب تصنيع مجاناً';
+    const secondary = isEn ? 'Own a factory, supply fabrics, or offer services? Register here' : 'عندك مصنع أو تورّد خامات أو خدمات؟ سجّل منشأتك أو حسابك المهني';
     return { variant, headline, description, cta, secondary };
   },
 

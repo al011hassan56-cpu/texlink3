@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TEXLINK 4.0 | الشبكة المهنية لصناعة الملابس والمنسوجات</title>
-  <meta name="description" content="TEXLINK — الشبكة المهنية والاجتماعية والتجارية المستقلة لصناعة الملابس والمنسوجات." />
+  <title>TEXLINK | البيئة الصناعية الرقمية لصناعة الملابس والمنسوجات</title>
+  <meta name="description" content="TEXLINK — البيئة الصناعية الرقمية المتكاملة التي تجمع المصانع والموردين والبراندات والمشترين ومقدمي الخدمات لتحويل العلاقات والاحتياجات إلى أعمال فعلية." />
   <meta property="og:title" content="TEXLINK 4.0 — Apparel & Textile Professional Network" />
   <meta property="og:description" content="مصانع، موردون، براندات، منتجات وخدمات، مجتمعات، فعاليات، وأكاديمية متخصصة." />
   <meta property="og:type" content="website" />
@@ -15,8 +15,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
-  <link rel="stylesheet" href="/static/css/texlink.css?v=4.6" />
-  <link rel="stylesheet" href="/static/css/v4.css?v=4.6" />
+  <link rel="stylesheet" href="/static/css/texlink.css?v=4.7" />
+  <link rel="stylesheet" href="/static/css/v4.css?v=4.7" />
 </head>
 <body data-app-theme="light">
   <div id="app-root">
@@ -43,27 +43,67 @@
     <main>
       <section class="v4-hero">
         <div class="container v4-hero-conversion">
-          <span class="hero-badge">TEXLINK • شبكة تشغيل صناعة الملابس والمنسوجات</span>
-          <h1 class="v4-hero-title" id="tl-hero-title">عندك طلبية ملابس ومش لاقي مصنع؟</h1>
+          <span class="hero-badge">TEXLINK • البيئة الصناعية الرقمية لقطاع الملابس والمنسوجات</span>
+          <h1 class="v4-hero-title" id="tl-hero-title">البيئة الصناعية الرقمية التي تجمع أطراف صناعة الملابس في مكان واحد</h1>
           <p class="v4-hero-sub" id="tl-hero-desc">
-            ابعت نوع القطعة والكمية وميعاد التسليم، وهنراجع طلبك ونرشحلك المناسب على واتساب.
+            منظومة متكاملة تربط المصانع والموردين والبراندات والمشترين ومقدمي الخدمات — من اكتشاف الفرص وبناء العلاقات إلى تحويل احتياجات التصنيع والتوريد إلى أعمال فعلية.
           </p>
           <div class="v4-hero-cta">
-            <button type="button" id="tl-hero-cta" class="btn btn-lime" style="padding:13px 26px;font-size:15px;font-weight:900;" onclick="window.V4Conversion && V4Conversion.openOrderModal('hero')">ابعت طلبيتك مجاناً</button>
-            <button type="button" class="btn btn-nav-ghost" style="padding:12px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.22)!important;" onclick="window.V4Modules && window.V4Shell && (V4Modules.dirFilter.org_type='factory', V4Shell.go('directory'))">تصفح المصانع</button>
+            <button type="button" id="tl-hero-cta" class="btn btn-lime" style="padding:13px 24px;font-size:14.5px;font-weight:900;" onclick="window.V4Conversion && V4Conversion.openOrderModal('hero')">ابعت طلب تصنيع مجاناً</button>
+            <button type="button" class="btn btn-nav-ghost" style="padding:12px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.22)!important;" onclick="window.V4Shell && V4Shell.go('directory')">استكشف الدليل الصناعي</button>
+            <button type="button" class="btn btn-nav-ghost" style="padding:12px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.22)!important;" onclick="window.V4Shell && V4Shell.go('market')">السوق والمنتجات</button>
           </div>
           <div style="margin-top:14px;">
-            <a href="#signup" id="tl-hero-secondary" style="color:#B8F135;font-size:13px;font-weight:700;text-decoration:underline;" onclick="window.V4Shell && V4Shell.openAuth('signup');return false;">عندك مصنع أو بتورّد خامات؟ سجّل هنا</a>
+            <a href="#signup" id="tl-hero-secondary" style="color:#B8F135;font-size:13px;font-weight:700;text-decoration:underline;" onclick="window.V4Shell && V4Shell.openAuth('signup');return false;">عندك مصنع أو تورّد خامات أو خدمات؟ سجّل منشأتك أو حسابك المهني</a>
           </div>
         </div>
       </section>
 
       <section class="container section-pad">
-        <h2 style="font-size:20px;font-weight:900;margin:0 0 14px;">إزاي بنشتغل؟</h2>
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 6px;">ثلاثة أبعاد لمنظومة صناعية واحدة</h2>
+        <p style="font-size:13.5px;color:var(--tl-muted);margin:0 0 14px;">TEXLINK لا تقتصر على البحث عن مصنع أو النشر الاجتماعي — بل تجمع التواصل والاكتشاف والعمليات في بيئة عمل متصلة.</p>
+        <div class="v4-pillars-grid" style="margin-bottom:28px;">
+          <article class="v4-feature-card v4-pillar-card">
+            <span class="v4-pillar-tag">01 • Industrial Connectivity</span>
+            <h3>الربط الصناعي</h3>
+            <p>موجز مهني، مجتمعات تخصصية، وشبكة علاقات مباشرة تجمع المصنّع والمورد وصاحب البراند والخبراء.</p>
+          </article>
+          <article class="v4-feature-card v4-pillar-card">
+            <span class="v4-pillar-tag">02 • Business Opportunities</span>
+            <h3>الفرص التجارية</h3>
+            <p>دليل المصانع والموردين، اكتشاف المنتجات والخدمات المساندة، وبحث ذكي عبر TEXLINK Intelligence.</p>
+          </article>
+          <article class="v4-feature-card v4-pillar-card">
+            <span class="v4-pillar-tag">03 • Industrial Operations</span>
+            <h3>العمليات الصناعية</h3>
+            <p>تحويل احتياجات التصنيع والتوريد من مجرد فكرة أو طلب إلى مراجعة فنية وترشيحات وعمليات فعلية.</p>
+          </article>
+        </div>
+
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 14px;">مكانك ودورك داخل TEXLINK</h2>
+        <div class="v4-roles-grid" style="margin-bottom:28px;">
+          <a href="/#directory" class="v4-feature-card" style="text-decoration:none;color:inherit;" onclick="if(window.V4Modules&&window.V4Shell){V4Modules.dirFilter.org_type='factory';V4Shell.go('directory');return false;}"><h3>المصانع والورش</h3><p>اعرض قدراتك الإنتاجية وتخصصاتك واستقبل طلبات واستفسارات التصنيع.</p></a>
+          <a href="/#directory" class="v4-feature-card" style="text-decoration:none;color:inherit;" onclick="if(window.V4Modules&&window.V4Shell){V4Modules.dirFilter.org_type='supplier';V4Shell.go('directory');return false;}"><h3>موردو الأقمشة والغزول والخامات</h3><p>اعرض كتالوج الخامات بالمواصفات والـ MOQ للوصول المباشر للمصانع والبراندات.</p></a>
+          <a href="/#directory" class="v4-feature-card" style="text-decoration:none;color:inherit;" onclick="if(window.V4Modules&&window.V4Shell){V4Modules.dirFilter.org_type='brand';V4Shell.go('directory');return false;}"><h3>أصحاب البراندات والعلامات التجارية</h3><p>اكتشف المصانع وموردي الخامات وابعت احتياجك التصنيعي بوضوح.</p></a>
+          <a href="/#directory" class="v4-feature-card" style="text-decoration:none;color:inherit;" onclick="if(window.V4Modules&&window.V4Shell){V4Modules.dirFilter.org_type='wholesaler';V4Shell.go('directory');return false;}"><h3>المشترون وتجار الجملة</h3><p>تواصل مباشرة مع مصادر التوريد والمصانع في مختلف المحافظات.</p></a>
+          <a href="/#directory" class="v4-feature-card" style="text-decoration:none;color:inherit;" onclick="if(window.V4Modules&&window.V4Shell){V4Modules.dirFilter.org_type='service_provider';V4Shell.go('directory');return false;}"><h3>مقدمو الخدمات المساندة</h3><p>صباغة، طباعة، تطريز، باترون، فحص جودة QC، تغليف، وشحن.</p></a>
+          <a href="/#feed" class="v4-feature-card" style="text-decoration:none;color:inherit;" onclick="if(window.V4Shell){V4Shell.go('feed');return false;}"><h3>المصممون والخبراء</h3><p>ابنِ حضورك المهني، شارك خبرتك، وتواصل مع أطراف الصناعة.</p></a>
+        </div>
+
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 12px;">أجزاء البيئة الصناعية الواحدة</h2>
+        <div class="v4-eco-strip" style="margin-bottom:28px;">
+          <a href="/#feed" class="v4-eco-pill" onclick="if(window.V4Shell){V4Shell.go('feed');return false;}">الموجز المهني</a>
+          <a href="/#directory" class="v4-eco-pill" onclick="if(window.V4Shell){V4Shell.go('directory');return false;}">دليل المصانع والشركات</a>
+          <a href="/#market" class="v4-eco-pill" onclick="if(window.V4Shell){V4Shell.go('market');return false;}">السوق والمنتجات</a>
+          <a href="/#market" class="v4-eco-pill" onclick="if(window.V4Shell){V4Shell.go('market');return false;}">الخدمات الصناعية</a>
+          <a href="/#ai" class="v4-eco-pill" onclick="if(window.V4Shell){V4Shell.go('ai');return false;}">TEXLINK Intelligence</a>
+        </div>
+
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 14px;">إزاي نحوّل احتياجك إلى عمل فعلي؟</h2>
         <div class="v4-how-grid">
-          <article class="v4-feature-card"><div class="v4-step-num">1</div><h3>ابعت طلبك</h3><p>حدد نوع القطعة والكمية وميعاد التسليم المطلوب بدون الحاجة لإنشاء حساب.</p></article>
-          <article class="v4-feature-card"><div class="v4-step-num">2</div><h3>بنراجع احتياجاتك</h3><p>نفهم مواصفات التصنيع والكميات المناسبة لطلبيتك.</p></article>
-          <article class="v4-feature-card"><div class="v4-step-num">3</div><h3>نرشحلك وانت تقرر</h3><p>تتعرف على الخيارات المناسبة وتتواصل وتختار بنفسك.</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">1</div><h3>ابعت احتياجك</h3><p>حدد نوع القطعة والكمية وميعاد التسليم المطلوب بدون الحاجة لإنشاء حساب.</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">2</div><h3>بنراجع التفاصيل</h3><p>نفهم مواصفات التصنيع أو التوريد المطلوبة بدقة.</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">3</div><h3>نرشحلك وانت تقرر</h3><p>تتعرف على الخيارات المناسبة داخل المنظومة وتختار بنفسك.</p></article>
         </div>
       </section>
     </main>
@@ -72,14 +112,14 @@
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
   <div id="modal-root"></div>
 
-  <script src="/static/js/api.js?v=4.6"></script>
-  <script src="/static/js/components.js?v=4.6"></script>
-  <script src="/static/js/v4_social.js?v=4.6"></script>
-  <script src="/static/js/v4_modules.js?v=4.6"></script>
-  <script src="/static/js/v4_extra.js?v=4.6"></script>
-  <script src="/static/js/v4_growth.js?v=4.6"></script>
-  <script src="/static/js/v4_conversion.js?v=4.6"></script>
-  <script src="/static/js/v4_shell.js?v=4.6"></script>
+  <script src="/static/js/api.js?v=4.7"></script>
+  <script src="/static/js/components.js?v=4.7"></script>
+  <script src="/static/js/v4_social.js?v=4.7"></script>
+  <script src="/static/js/v4_modules.js?v=4.7"></script>
+  <script src="/static/js/v4_extra.js?v=4.7"></script>
+  <script src="/static/js/v4_growth.js?v=4.7"></script>
+  <script src="/static/js/v4_conversion.js?v=4.7"></script>
+  <script src="/static/js/v4_shell.js?v=4.7"></script>
   <script>
     window.App = window.App || {
       user: null,
