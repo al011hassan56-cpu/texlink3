@@ -270,24 +270,36 @@ def translate_sqlite_to_pg(sql: str) -> str:
     # MAX(0, expr) -> GREATEST(0, expr) for 2-arg numeric clamping
     s = re.sub(r"\bMAX\(\s*0\s*,", "GREATEST(0,", s, flags=re.IGNORECASE)
 
-    # Replace unquoted ? placeholders with %s (preserving ? inside single-quoted literals)
+    # Replace unquoted ? placeholders with %s and LIKE with ILIKE (matching SQLite case-insensitive LIKE)
     out: list[str] = []
     in_str = False
     i = 0
-    while i < len(s):
+    n = len(s)
+    while i < n:
         ch = s[i]
         if ch == "'":
             out.append(ch)
-            if in_str and i + 1 < len(s) and s[i + 1] == "'":
+            if in_str and i + 1 < n and s[i + 1] == "'":
                 out.append("'")
                 i += 2
                 continue
             in_str = not in_str
+            i += 1
         elif ch == "?" and not in_str:
             out.append("%s")
+            i += 1
+        elif not in_str and ch in ("L", "l") and s[i:i + 4].upper() == "LIKE":
+            prev_ch = s[i - 1] if i > 0 else " "
+            next_ch = s[i + 4] if i + 4 < n else " "
+            if not (prev_ch.isalnum() or prev_ch == "_") and not (next_ch.isalnum() or next_ch == "_"):
+                out.append("ILIKE")
+                i += 4
+                continue
+            out.append(ch)
+            i += 1
         else:
             out.append(ch)
-        i += 1
+            i += 1
     return "".join(out)
 
 
@@ -324,7 +336,7 @@ class PgConnection:
         has_returning = "RETURNING" in pg_sql.upper()
         lastrowid = None
 
-        if is_insert and not has_returning and "ON CONFLICT DO NOTHING" not in pg_sql.upper():
+        if is_insert and not has_returning and "ON CONFLICT" not in pg_sql.upper():
             # Use a SAVEPOINT so tables without an `id` column NEVER roll back uncommitted work
             stripped = pg_sql.rstrip().rstrip(";")
             sp_name = "_texlink_ret_id"

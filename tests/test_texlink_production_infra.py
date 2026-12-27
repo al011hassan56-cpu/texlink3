@@ -303,3 +303,45 @@ class TestTexlinkProductionInfra(unittest.TestCase):
         api_js = Path("static/js/api.js").read_text(encoding="utf-8")
         self.assertNotIn("localStorage.setItem('texlink_token'", api_js)
         self.assertIn("localStorage.removeItem('texlink_token')", api_js)
+
+    def test_11_ilike_translation_verify_pg_guards_email_dedupe_and_audiences(self):
+        # LIKE -> ILIKE outside string literals only
+        self.assertEqual(
+            translate_sqlite_to_pg("SELECT * FROM organizations WHERE name LIKE ? AND note = 'I LIKE cotton'"),
+            "SELECT * FROM organizations WHERE name ILIKE %s AND note = 'I LIKE cotton'",
+        )
+
+        # verify_pg_migration safety guards (never uses DATABASE_URL, refuses prod match, redacts DSN)
+        from scripts.verify_pg_migration import assert_safe_test_dsn, redact_secrets
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://u:p@ep-prod.neon.tech/neondb"}, clear=False):
+            with self.assertRaises(ValueError):
+                assert_safe_test_dsn("")
+            with self.assertRaises(RuntimeError):
+                assert_safe_test_dsn("postgresql://u2:p2@ep-prod.neon.tech/neondb")
+            # Different host/branch allowed
+            assert_safe_test_dsn("postgresql://u:p@ep-test-branch.neon.tech/neondb")
+        self.assertNotIn("secretpw", redact_secrets("failed on postgresql://admin:secretpw@host/db"))
+
+        # Email deduplication prevents duplicate sends within TTL window
+        email_service._RECENT_SENT.clear()
+        fake_200 = MagicMock(status_code=200)
+        fake_200.json.return_value = {"id": "re_dedupe_1"}
+        with patch.dict(os.environ, {"RESEND_API_KEY": "re_test_key", "EMAIL_FROM": "TEXLINK <noreply@texlink.eg>"}, clear=False):
+            with patch("app.services.email_service.httpx.post", return_value=fake_200) as mp:
+                r1 = email_service.send_order_status_update_email("buyer@example.com", "ORD-1", "confirmed")
+                r2 = email_service.send_order_status_update_email("buyer@example.com", "ORD-1", "confirmed")
+                self.assertTrue(r1["sent"])
+                self.assertTrue(r2.get("deduplicated"))
+                self.assertEqual(mp.call_count, 1)
+
+        # Production ephemeral storage guard blocks silent /tmp writes for private/admin_only files
+        with patch.dict(os.environ, {"SUPABASE_URL": "", "S3_ENDPOINT_URL": "", "VERCEL": "1", "TEXLINK_ALLOW_EPHEMERAL_UPLOADS": "false"}, clear=False):
+            with self.assertRaises(RuntimeError):
+                storage.put_object("priv_check.png", b"data", "image/png", allow_ephemeral=False)
+
+        # /api/v4/growth/audiences exposes strictly public metadata (no PII / internal fields)
+        aud = self.client.get("/api/v4/growth/audiences")
+        self.assertEqual(aud.status_code, 200)
+        raw_aud = aud.text.lower()
+        for forbidden in ("password", "email", "phone", "token", "secret", "whatsapp"):
+            self.assertNotIn(forbidden, raw_aud)

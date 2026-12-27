@@ -167,8 +167,10 @@ def generate_signed_url(key: str, expires_in: int = 120) -> str | None:
     return None
 
 
-def put_object(key: str, raw: bytes, content_type: str) -> str:
-    """Persist bytes and return the storage backend identifier used."""
+def put_object(key: str, raw: bytes, content_type: str, allow_ephemeral: bool = True) -> str:
+    """Persist bytes and return the storage backend identifier used.
+    When allow_ephemeral=False in production/Vercel, refuses silent writes to /tmp without cloud storage.
+    """
     sb = _supabase_cfg()
     if sb:
         base_url, service_key, bucket = sb
@@ -198,7 +200,11 @@ def put_object(key: str, raw: bytes, content_type: str) -> str:
             raise RuntimeError("تعذر حفظ الملف في وحدة التخزين الدائمة")
         return "cloudflare_r2" if "r2.cloudflarestorage.com" in s3["endpoint"].lower() else "s3_compatible"
 
-    # Local filesystem fallback (dev/tests only)
+    # Local filesystem fallback (dev/tests only — guarded for sensitive prod writes)
+    is_ephemeral = str(settings.UPLOAD_DIR).startswith("/tmp") or os.getenv("VERCEL") == "1"
+    if is_ephemeral and not allow_ephemeral and os.getenv("TEXLINK_ALLOW_EPHEMERAL_UPLOADS", "false").lower() != "true":
+        logger.error("Refusing to write private object to ephemeral filesystem on production")
+        raise RuntimeError("وحدة التخزين الدائمة (Cloudflare R2) غير مفعلة حالياً")
     upload_dir = settings.UPLOAD_DIR
     upload_dir.mkdir(parents=True, exist_ok=True)
     resolved_dir = upload_dir.resolve()

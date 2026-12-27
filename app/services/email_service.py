@@ -21,6 +21,24 @@ import httpx
 logger = logging.getLogger("texlink.email")
 
 _RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+_RECENT_SENT: dict[str, float] = {}
+_DEDUPE_TTL_SEC = 60.0
+
+
+def _dedupe_key(recipient: str, subject: str, text_body: str, explicit_key: str = "") -> str:
+    import hashlib
+    if explicit_key:
+        return f"k:{explicit_key}"
+    raw = f"{recipient.lower()}|{subject}|{text_body[:200]}"
+    return "h:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _check_and_prune_dedupe(key: str) -> bool:
+    now = time.monotonic()
+    expired = [k for k, ts in _RECENT_SENT.items() if (now - ts) > _DEDUPE_TTL_SEC]
+    for k in expired:
+        _RECENT_SENT.pop(k, None)
+    return key in _RECENT_SENT
 
 
 def get_email_status() -> dict:
@@ -31,10 +49,22 @@ def get_email_status() -> dict:
     return {"provider": "unconfigured", "configured": False}
 
 
-def send_email(to_email: str, subject: str, html_body: str, text_body: str, max_retries: int = 2) -> dict:
+def send_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    max_retries: int = 2,
+    idempotency_key: str = "",
+) -> dict:
     recipient = (to_email or "").strip()
     if not recipient or "@" not in recipient:
         return {"sent": False, "provider": "invalid_recipient"}
+
+    dkey = _dedupe_key(recipient, subject, text_body, idempotency_key)
+    if _check_and_prune_dedupe(dkey):
+        logger.info("Skipping duplicate email send within dedupe window")
+        return {"sent": True, "provider": "deduplicated", "deduplicated": True}
 
     sender = (os.getenv("EMAIL_FROM") or "").strip()
     resend_key = (os.getenv("RESEND_API_KEY") or "").strip()
@@ -56,6 +86,7 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str, max_
                     except Exception:
                         msg_id = ""
                     logger.info("Resend email accepted (status=%s, id_present=%s)", r.status_code, bool(msg_id))
+                    _RECENT_SENT[dkey] = time.monotonic()
                     out = {"sent": True, "provider": "resend"}
                     if msg_id:
                         out["message_id"] = msg_id
@@ -96,6 +127,7 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str, max_
                         srv.login(smtp_user, smtp_pass)
                     srv.send_message(msg)
             logger.info("SMTP email accepted")
+            _RECENT_SENT[dkey] = time.monotonic()
             return {"sent": True, "provider": "smtp"}
         except Exception:
             logger.warning("SMTP email delivery failed")
@@ -142,6 +174,19 @@ def send_invitation_email(to_email: str, inviter_name: str, org_name: str, invit
         f"</div>"
     )
     return send_email(to_email, subject, html, text)
+
+
+def send_order_status_update_email(to_email: str, order_number: str, new_status: str, app_url: str = "https://texlink3.vercel.app") -> dict:
+    subject = f"تحديث حالة الطلب ({order_number}) — TEXLINK"
+    text = f"تم تحديث حالة طلبك رقم {order_number} إلى: {new_status}\n\nلمتابعة التفاصيل افتح: {app_url}\n"
+    html = (
+        f'<div dir="rtl" style="font-family:sans-serif;line-height:1.8;">'
+        f"<h3>تحديث حالة الطلب: {_html_esc(order_number)}</h3>"
+        f"<p>الحالة الجديدة: <strong>{_html_esc(new_status)}</strong></p>"
+        f'<p><a href="{_html_esc(app_url, quote=True)}" style="background:#10B981;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;">عرض الطلب في TEXLINK</a></p>'
+        f"</div>"
+    )
+    return send_email(to_email, subject, html, text, idempotency_key=f"ord:{order_number}:{new_status}")
 
 
 def send_admin_order_alert(admin_email: str, req_number: str, product_type: str, quantity: float, delivery_date: str) -> dict:

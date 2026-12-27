@@ -327,9 +327,9 @@ async def submit_guest_order_request(
             stored_key = f"{uuid.uuid4().hex}{img_ext}"
             real_ct = img_ct if img_ct.startswith("image/") else f"image/{img_ext.lstrip('.').replace('jpg','jpeg')}"
             try:
-                obj_storage.put_object(stored_key, img_raw, real_ct)
+                obj_storage.put_object(stored_key, img_raw, real_ct, allow_ephemeral=False)
             except Exception as exc:
-                raise HTTPException(status_code=502, detail="تعذر حفظ صورة المرفق حالياً، يرجى المحاولة مجدداً") from exc
+                raise HTTPException(status_code=503 if "Cloudflare R2" in str(exc) else 502, detail=str(exc) if "Cloudflare R2" in str(exc) else "تعذر حفظ صورة المرفق حالياً، يرجى المحاولة مجدداً") from exc
             dcur = db.execute(
                 """
                 INSERT INTO documents (

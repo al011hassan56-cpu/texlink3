@@ -83,9 +83,9 @@ async def upload_document(
 
     stored_name = f"{uuid.uuid4().hex}{ext}"
     try:
-        storage_backend = obj_storage.put_object(stored_name, raw, content_type)
+        storage_backend = obj_storage.put_object(stored_name, raw, content_type, allow_ephemeral=(visibility == "public"))
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="تعذر حفظ الملف حالياً، يرجى المحاولة مجدداً") from exc
+        raise HTTPException(status_code=503 if "Cloudflare R2" in str(exc) else 502, detail=str(exc) if "Cloudflare R2" in str(exc) else "تعذر حفظ الملف حالياً، يرجى المحاولة مجدداً") from exc
     sha256_hex = hashlib.sha256(raw).hexdigest()
 
     with get_db() as db:
