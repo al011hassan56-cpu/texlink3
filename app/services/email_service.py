@@ -2,7 +2,8 @@
 
 Honest behavior:
 - Never fakes delivery when no provider is configured (returns sent=False, provider='unconfigured').
-- Never logs tokens, passwords, or API keys.
+- Never logs tokens, passwords, recipient PII, or API keys.
+- Bounded retry policy (up to 2 retries) on transient 429/5xx or network errors for Resend.
 - Supports Resend (RESEND_API_KEY + EMAIL_FROM) or SMTP (SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, EMAIL_FROM).
 """
 
@@ -11,12 +12,15 @@ from __future__ import annotations
 import logging
 import os
 import smtplib
+import time
 from email.message import EmailMessage
 from html import escape as _html_esc
 
 import httpx
 
 logger = logging.getLogger("texlink.email")
+
+_RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 
 
 def get_email_status() -> dict:
@@ -27,7 +31,7 @@ def get_email_status() -> dict:
     return {"provider": "unconfigured", "configured": False}
 
 
-def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> dict:
+def send_email(to_email: str, subject: str, html_body: str, text_body: str, max_retries: int = 2) -> dict:
     recipient = (to_email or "").strip()
     if not recipient or "@" not in recipient:
         return {"sent": False, "provider": "invalid_recipient"}
@@ -35,20 +39,37 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> d
     sender = (os.getenv("EMAIL_FROM") or "").strip()
     resend_key = (os.getenv("RESEND_API_KEY") or "").strip()
     if resend_key and sender:
-        try:
-            r = httpx.post(
-                "https://api.resend.com/emails",
-                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
-                json={"from": sender, "to": [recipient], "subject": subject, "html": html_body, "text": text_body},
-                timeout=15.0,
-            )
-            if r.status_code in (200, 201, 202):
-                return {"sent": True, "provider": "resend"}
-            logger.warning("Resend email delivery failed with status %s", r.status_code)
-            return {"sent": False, "provider": "resend", "error": f"http_{r.status_code}"}
-        except Exception:
-            logger.warning("Resend email delivery raised network error")
-            return {"sent": False, "provider": "resend", "error": "network_error"}
+        last_err = "unknown"
+        attempts = max(1, min(int(max_retries) + 1, 3))
+        for attempt in range(attempts):
+            try:
+                r = httpx.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                    json={"from": sender, "to": [recipient], "subject": subject, "html": html_body, "text": text_body},
+                    timeout=15.0,
+                )
+                if r.status_code in (200, 201, 202):
+                    msg_id = ""
+                    try:
+                        msg_id = str((r.json() or {}).get("id") or "")
+                    except Exception:
+                        msg_id = ""
+                    logger.info("Resend email accepted (status=%s, id_present=%s)", r.status_code, bool(msg_id))
+                    out = {"sent": True, "provider": "resend"}
+                    if msg_id:
+                        out["message_id"] = msg_id
+                    return out
+                last_err = f"http_{r.status_code}"
+                logger.warning("Resend email delivery failed (status=%s, attempt=%s/%s)", r.status_code, attempt + 1, attempts)
+                if r.status_code not in _RETRYABLE_STATUSES:
+                    break
+            except Exception:
+                last_err = "network_error"
+                logger.warning("Resend email delivery raised network error (attempt=%s/%s)", attempt + 1, attempts)
+            if attempt + 1 < attempts:
+                time.sleep(0.25 * (attempt + 1))
+        return {"sent": False, "provider": "resend", "error": last_err}
 
     smtp_host = (os.getenv("SMTP_HOST") or "").strip()
     if smtp_host and sender:
@@ -74,6 +95,7 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> d
                     if smtp_user and smtp_pass:
                         srv.login(smtp_user, smtp_pass)
                     srv.send_message(msg)
+            logger.info("SMTP email accepted")
             return {"sent": True, "provider": "smtp"}
         except Exception:
             logger.warning("SMTP email delivery failed")
@@ -105,6 +127,19 @@ def send_password_reset_email(to_email: str, token: str, app_url: str) -> dict:
         f"<p style='font-size:18px;font-weight:bold;background:#F1F5F9;padding:10px 14px;border-radius:8px;'><code>{_html_esc(token)}</code></p>"
         f"<p>أو افتح <a href='{_html_esc(app_url, quote=True)}'>TEXLINK</a> واختر «نسيت كلمة المرور» لإدخال الرمز.</p>"
         f"<p style='font-size:12px;color:#64748B;'>إذا لم تطلب ذلك، تجاهل هذه الرسالة بأمان.</p></div>"
+    )
+    return send_email(to_email, subject, html, text)
+
+
+def send_invitation_email(to_email: str, inviter_name: str, org_name: str, invite_url: str) -> dict:
+    subject = f"دعوة للانضمام إلى {org_name or 'TEXLINK'}"
+    text = f"دعاك {inviter_name} للانضمام إلى {org_name or 'منصة TEXLINK'}.\n\nاقبل الدعوة عبر الرابط:\n{invite_url}\n"
+    html = (
+        f'<div dir="rtl" style="font-family:sans-serif;line-height:1.8;">'
+        f"<h2>دعوة للانضمام إلى {_html_esc(org_name or 'TEXLINK')}</h2>"
+        f"<p>قام <strong>{_html_esc(inviter_name)}</strong> بدعوتك للانضمام إلى الشبكة المهنية لصناعة الملابس والمنسوجات.</p>"
+        f'<p><a href="{_html_esc(invite_url, quote=True)}" style="background:#10B981;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;">قبول الدعوة</a></p>'
+        f"</div>"
     )
     return send_email(to_email, subject, html, text)
 

@@ -1,17 +1,19 @@
-// TEXLINK 3.0 API Client
+// TEXLINK 4.0 API Client — HttpOnly Cookie-First (no JWT persisted in localStorage)
+(function purgeLegacyToken() {
+  try { localStorage.removeItem('texlink_token'); } catch (_) {}
+})();
+
 window.TexlinkAPI = {
   getToken() {
-    return localStorage.getItem('texlink_token') || '';
+    // JWTs are intentionally NOT persisted in localStorage (HttpOnly cookie is used in browser).
+    return '';
   },
-  setToken(token) {
-    if (token) localStorage.setItem('texlink_token', token);
-    else localStorage.removeItem('texlink_token');
+  setToken(_token) {
+    // Ensure legacy key stays cleared in case any older view calls setToken.
+    try { localStorage.removeItem('texlink_token'); } catch (_) {}
   },
   async request(path, options = {}) {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
-    const token = this.getToken();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
     const res = await fetch(path, {
       method: options.method || 'GET',
       headers,
@@ -45,12 +47,8 @@ window.TexlinkAPI = {
     return this.request(path, { method: 'DELETE' });
   },
   async upload(path, formData) {
-    const headers = {};
-    const token = this.getToken();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
     const res = await fetch(path, {
       method: 'POST',
-      headers,
       body: formData,
       credentials: 'same-origin',
     });

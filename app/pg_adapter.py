@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 logger = logging.getLogger("texlink.pg")
 
@@ -33,6 +34,161 @@ class _HybridRow(dict):
         return self._columns
 
 
+def normalize_pg_dsn(dsn: str) -> str:
+    """Normalize legacy postgres:// scheme and ensure sslmode=require for Neon hosts."""
+    norm = (dsn or "").strip()
+    if norm.startswith("postgres://"):
+        norm = norm.replace("postgres://", "postgresql://", 1)
+    try:
+        parsed = urlparse(norm)
+        host = (parsed.hostname or "").lower()
+        qs = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        if ".neon.tech" in host and "sslmode" not in qs:
+            qs["sslmode"] = "require"
+            norm = urlunparse(parsed._replace(query=urlencode(qs)))
+    except Exception:
+        pass
+    return norm
+
+
+def split_sql_script(script: str) -> list[str]:
+    """Split a SQL script on semicolons outside quotes, comments, and BEGIN..END blocks."""
+    statements: list[str] = []
+    buf: list[str] = []
+    in_single = False
+    in_double = False
+    in_line_comment = False
+    in_block_comment = False
+    begin_depth = 0
+    i = 0
+    n = len(script)
+
+    while i < n:
+        ch = script[i]
+        nxt = script[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            buf.append(ch)
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+
+        if in_block_comment:
+            buf.append(ch)
+            if ch == "*" and nxt == "/":
+                buf.append("/")
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if in_single:
+            buf.append(ch)
+            if ch == "'" and nxt == "'":
+                buf.append("'")
+                i += 2
+                continue
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+
+        if in_double:
+            buf.append(ch)
+            if ch == '"' and nxt == '"':
+                buf.append('"')
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            i += 1
+            continue
+
+        # Comments
+        if ch == "-" and nxt == "-":
+            buf.append("--")
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            buf.append("/*")
+            in_block_comment = True
+            i += 2
+            continue
+
+        # Quotes
+        if ch == "'":
+            in_single = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            buf.append(ch)
+            i += 1
+            continue
+
+        # Track SQLite trigger BEGIN ... END blocks
+        if ch.isalpha():
+            j = i
+            while j < n and (script[j].isalnum() or script[j] == "_"):
+                j += 1
+            word = script[i:j]
+            upper_w = word.upper()
+            if upper_w == "BEGIN":
+                # Only treat BEGIN as block opener inside a CREATE TRIGGER statement
+                cur_text = "".join(buf).upper()
+                if "CREATE" in cur_text and "TRIGGER" in cur_text:
+                    begin_depth += 1
+            elif upper_w == "END" and begin_depth > 0:
+                begin_depth -= 1
+            buf.append(word)
+            i = j
+            continue
+
+        if ch == ";" and begin_depth == 0:
+            stmt = "".join(buf).strip()
+            if stmt:
+                statements.append(stmt)
+            buf = []
+            i += 1
+            continue
+
+        buf.append(ch)
+        i += 1
+
+    tail = "".join(buf).strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
+def _translate_sqlite_trigger(sql: str) -> str | None:
+    """Translate SQLite RAISE(ABORT, '...') immutability triggers into PostgreSQL PL/pgSQL."""
+    m = re.match(
+        r"^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+"
+        r"(BEFORE|AFTER)\s+(INSERT|UPDATE|DELETE)\s+ON\s+(\w+)\s*"
+        r"(?:WHEN\s+(.*?)\s*)?BEGIN\s+SELECT\s+RAISE\(\s*ABORT\s*,\s*'([^']*)'\s*\)\s*;?\s*END\s*;?\s*$",
+        sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not m:
+        return None
+    trg_name, timing, event, table, when_clause, err_msg = m.groups()
+    fn_name = f"fn_{trg_name.lower()}"
+    safe_msg = err_msg.replace("'", "''")
+    when_sql = f"WHEN ({when_clause.strip()}) " if when_clause and when_clause.strip() else ""
+    return (
+        f"CREATE OR REPLACE FUNCTION {fn_name}() RETURNS trigger AS $$ "
+        f"BEGIN RAISE EXCEPTION '{safe_msg}'; END; $$ LANGUAGE plpgsql; "
+        f"DROP TRIGGER IF EXISTS {trg_name} ON {table}; "
+        f"CREATE TRIGGER {trg_name} {timing.upper()} {event.upper()} ON {table} "
+        f"FOR EACH ROW {when_sql}EXECUTE FUNCTION {fn_name}()"
+    )
+
+
 def translate_sqlite_to_pg(sql: str) -> str:
     """Safely translate common SQLite syntax patterns used by TEXLINK to PostgreSQL SQL."""
     s = sql
@@ -41,8 +197,12 @@ def translate_sqlite_to_pg(sql: str) -> str:
     if re.match(r"^\s*PRAGMA\s+(foreign_keys|journal_mode)\b", s, flags=re.IGNORECASE):
         return "SELECT 1"
 
-    # Translate PRAGMA table_info(tbl) -> information_schema.columns
-    m_pragma = re.match(r"^\s*PRAGMA\s+table_info\(\s*([a-zA-Z0-9_]+)\s*\)\s*;?\s*$", s, flags=re.IGNORECASE)
+    # Translate PRAGMA table_info(tbl) -> information_schema.columns (with or without quotes)
+    m_pragma = re.match(
+        r"""^\s*PRAGMA\s+table_info\(\s*["']?([a-zA-Z0-9_]+)["']?\s*\)\s*;?\s*$""",
+        s,
+        flags=re.IGNORECASE,
+    )
     if m_pragma:
         tbl = m_pragma.group(1).lower()
         return (
@@ -52,6 +212,12 @@ def translate_sqlite_to_pg(sql: str) -> str:
             f"FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '{tbl}' "
             "ORDER BY ordinal_position"
         )
+
+    # Translate SQLite immutability triggers -> PostgreSQL PL/pgSQL
+    if re.match(r"^\s*CREATE\s+TRIGGER\b", s, flags=re.IGNORECASE):
+        translated_trg = _translate_sqlite_trigger(s)
+        if translated_trg:
+            return translated_trg
 
     # SQLite datetime('now', '-N unit') -> PostgreSQL (CURRENT_TIMESTAMP - INTERVAL 'N unit')
     def _dt_offset(match: re.Match) -> str:
@@ -74,7 +240,9 @@ def translate_sqlite_to_pg(sql: str) -> str:
         s,
         flags=re.IGNORECASE,
     )
+    s = re.sub(r"DEFAULT\s+\(\s*datetime\(\s*'now'\s*\)\s*\)", "DEFAULT CURRENT_TIMESTAMP", s, flags=re.IGNORECASE)
     s = re.sub(r"datetime\(\s*'now'\s*\)", "CURRENT_TIMESTAMP", s, flags=re.IGNORECASE)
+    s = re.sub(r"DEFAULT\s+\(\s*date\(\s*'now'\s*\)\s*\)", "DEFAULT CURRENT_DATE", s, flags=re.IGNORECASE)
     s = re.sub(r"date\(\s*'now'\s*\)", "CURRENT_DATE", s, flags=re.IGNORECASE)
 
     # INSERT OR IGNORE INTO -> INSERT INTO ... ON CONFLICT DO NOTHING
@@ -88,7 +256,6 @@ def translate_sqlite_to_pg(sql: str) -> str:
     # SQLite DDL translations
     s = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "BIGSERIAL PRIMARY KEY", s, flags=re.IGNORECASE)
     s = re.sub(r"\bCOLLATE\s+NOCASE\b", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bRANDOM\(\)", "RANDOM()", s, flags=re.IGNORECASE)
 
     # sqlite_master table check -> information_schema
     if "sqlite_master" in s.lower():
@@ -158,23 +325,33 @@ class PgConnection:
         lastrowid = None
 
         if is_insert and not has_returning and "ON CONFLICT DO NOTHING" not in pg_sql.upper():
-            # Try appending RETURNING id safely for tables with an `id` PK
+            # Use a SAVEPOINT so tables without an `id` column NEVER roll back uncommitted work
             stripped = pg_sql.rstrip().rstrip(";")
+            sp_name = "_texlink_ret_id"
             try:
+                cur.execute(f"SAVEPOINT {sp_name}")
                 cur.execute(stripped + " RETURNING id", params or None)
                 row = cur.fetchone()
                 lastrowid = row[0] if row else None
+                cur.execute(f"RELEASE SAVEPOINT {sp_name}")
                 return _PgCursor(cur, lastrowid=lastrowid)
-            except Exception:
-                # Table may not have an `id` column (e.g. user_preferences, schema_migrations)
-                self._conn.rollback()
+            except Exception as exc:
+                err_msg = str(exc).lower()
+                try:
+                    cur.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                    cur.execute(f"RELEASE SAVEPOINT {sp_name}")
+                except Exception:
+                    pass
+                # Re-raise real constraint/data errors instead of retrying blindly
+                if "column \"id\" does not exist" not in err_msg and "undefinedcolumn" not in type(exc).__name__.lower():
+                    raise
                 cur = self._conn.cursor()
 
         cur.execute(pg_sql, params or None)
         return _PgCursor(cur, lastrowid=lastrowid)
 
     def executescript(self, script: str) -> None:
-        for stmt in script.split(";"):
+        for stmt in split_sql_script(script):
             clean = stmt.strip()
             if not clean:
                 continue
@@ -205,17 +382,17 @@ def _get_pool(dsn: str):
         ) from exc
     _POOL = ConnectionPool(
         conninfo=dsn,
-        min_size=1,
-        max_size=5,
+        min_size=0,
+        max_size=3,
         timeout=15.0,
+        check=ConnectionPool.check_connection,
         open=True,
     )
     return _POOL
 
 
 def get_pg_connection(dsn: str) -> PgConnection:
-    # Normalize legacy postgres:// scheme for psycopg3
-    norm_dsn = dsn.replace("postgres://", "postgresql://", 1) if dsn.startswith("postgres://") else dsn
+    norm_dsn = normalize_pg_dsn(dsn)
     try:
         pool = _get_pool(norm_dsn)
         raw_conn = pool.getconn(timeout=10.0)

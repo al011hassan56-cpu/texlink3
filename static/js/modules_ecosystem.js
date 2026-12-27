@@ -550,10 +550,7 @@ Object.assign(window.TexlinkModules, {
     if (f) qs.push(`date_from=${encodeURIComponent(f)}`);
     if (t) qs.push(`date_to=${encodeURIComponent(t)}`);
     try {
-      const headers = {};
-      const tok = TexlinkAPI.getToken();
-      if (tok) headers['Authorization'] = `Bearer ${tok}`;
-      const res = await fetch(`/api/admin/bi/export?${qs.join('&')}`, { headers, credentials: 'same-origin' });
+      const res = await fetch(`/api/admin/bi/export?${qs.join('&')}`, { credentials: 'same-origin' });
       if (!res.ok) throw new Error('تعذّر تصدير التقرير');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

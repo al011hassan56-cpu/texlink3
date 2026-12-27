@@ -141,50 +141,70 @@ def list_my_documents(entity_type: str | None = None, user: dict = Depends(get_c
     return [dict(r) | {"url": f"/api/documents/{r['id']}/download"} for r in rows]
 
 
+def _assert_document_access(db, doc, user: dict | None) -> None:
+    vis = doc["visibility"]
+    if vis == "public":
+        return
+    if not user:
+        raise HTTPException(status_code=401, detail="يلزم تسجيل الدخول لتحميل هذا الملف")
+    if vis == "admin_only" and not is_admin_user(user):
+        raise HTTPException(status_code=403, detail="غير مصرح لك بتحميل هذا الملف")
+    if vis == "private" and not is_admin_user(user):
+        same_owner = doc["owner_user_id"] == user["id"]
+        same_org = bool(doc["org_id"] and user.get("active_org_id") == doc["org_id"])
+        # Allow granted digital pattern buyers to download pattern files
+        has_purchase = False
+        if doc["entity_type"] == "pattern_file" and doc["entity_id"]:
+            pr = db.execute(
+                "SELECT id FROM digital_purchases WHERE digital_product_id = ? AND user_id = ? AND access_status = 'granted'",
+                (doc["entity_id"], user["id"]),
+            ).fetchone()
+            has_purchase = pr is not None
+        # Allow financing request party / assigned financier to download financing docs
+        has_fin_access = False
+        if doc["entity_type"] == "financing_request" and doc["entity_id"]:
+            fr = db.execute(
+                """
+                SELECT fr.requester_user_id, fr.buyer_org_id, fr.supplier_org_id, f.user_id AS fin_user_id
+                FROM financing_requests fr
+                LEFT JOIN financiers f ON f.id = fr.financier_id
+                WHERE fr.id = ?
+                """,
+                (doc["entity_id"],),
+            ).fetchone()
+            if fr and (
+                fr["requester_user_id"] == user["id"]
+                or fr["fin_user_id"] == user["id"]
+                or (user.get("active_org_id") and user.get("active_org_id") in (fr["buyer_org_id"], fr["supplier_org_id"]))
+            ):
+                has_fin_access = True
+        if not (same_owner or same_org or has_purchase or has_fin_access):
+            raise HTTPException(status_code=403, detail="غير مصرح لك بالوصول إلى هذا الملف")
+
+
+@router.get("/{doc_id}/signed-url")
+def get_document_signed_url(doc_id: int, expires_in: int = 120, user: dict | None = Depends(optional_current_user)):
+    """Issue a short-lived signed GET URL for cloud storage after full RBAC/RLS verification."""
+    with get_db() as db:
+        doc = db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        if not doc:
+            raise HTTPException(status_code=404, detail="الملف غير موجود")
+        _assert_document_access(db, doc, user)
+
+    ttl = max(30, min(int(expires_in), 600))
+    signed = obj_storage.generate_signed_url(doc["stored_filename"], expires_in=ttl)
+    if signed:
+        return {"url": signed, "expires_in": ttl, "storage": obj_storage.get_storage_status()["provider"]}
+    return {"url": f"/api/documents/{doc_id}/download", "expires_in": ttl, "storage": "local_filesystem"}
+
+
 @router.get("/{doc_id}/download")
 def download_document(doc_id: int, user: dict | None = Depends(optional_current_user)):
     with get_db() as db:
         doc = db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
         if not doc:
             raise HTTPException(status_code=404, detail="الملف غير موجود")
-
-        vis = doc["visibility"]
-        if vis != "public":
-            if not user:
-                raise HTTPException(status_code=401, detail="يلزم تسجيل الدخول لتحميل هذا الملف")
-            if vis == "admin_only" and not is_admin_user(user):
-                raise HTTPException(status_code=403, detail="غير مصرح لك بتحميل هذا الملف")
-            if vis == "private" and not is_admin_user(user):
-                same_owner = doc["owner_user_id"] == user["id"]
-                same_org = bool(doc["org_id"] and user.get("active_org_id") == doc["org_id"])
-                # Allow granted digital pattern buyers to download pattern files
-                has_purchase = False
-                if doc["entity_type"] == "pattern_file" and doc["entity_id"]:
-                    pr = db.execute(
-                        "SELECT id FROM digital_purchases WHERE digital_product_id = ? AND user_id = ? AND access_status = 'granted'",
-                        (doc["entity_id"], user["id"]),
-                    ).fetchone()
-                    has_purchase = pr is not None
-                # Allow financing request party / assigned financier to download financing docs
-                has_fin_access = False
-                if doc["entity_type"] == "financing_request" and doc["entity_id"]:
-                    fr = db.execute(
-                        """
-                        SELECT fr.requester_user_id, fr.buyer_org_id, fr.supplier_org_id, f.user_id AS fin_user_id
-                        FROM financing_requests fr
-                        LEFT JOIN financiers f ON f.id = fr.financier_id
-                        WHERE fr.id = ?
-                        """,
-                        (doc["entity_id"],),
-                    ).fetchone()
-                    if fr and (
-                        fr["requester_user_id"] == user["id"]
-                        or fr["fin_user_id"] == user["id"]
-                        or (user.get("active_org_id") and user.get("active_org_id") in (fr["buyer_org_id"], fr["supplier_org_id"]))
-                    ):
-                        has_fin_access = True
-                if not (same_owner or same_org or has_purchase or has_fin_access):
-                    raise HTTPException(status_code=403, detail="غير مصرح لك بالوصول إلى هذا الملف")
+        _assert_document_access(db, doc, user)
 
     raw = obj_storage.get_object_bytes(doc["stored_filename"])
     if raw is None:

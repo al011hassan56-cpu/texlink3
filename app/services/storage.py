@@ -4,6 +4,9 @@ Supports real cloud object storage via environment variables ONLY (zero mocks):
   1. Supabase Storage (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + SUPABASE_STORAGE_BUCKET)
   2. S3-Compatible (Cloudflare R2 / AWS S3): S3_ENDPOINT_URL, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_REGION
   3. Local filesystem fallback (settings.UPLOAD_DIR) for local dev/testing (flagged ephemeral on Vercel)
+
+Includes real AWS SigV4 presigned GET URL generation for private Cloudflare R2 / S3 buckets
+and signed URL support for Supabase Storage. Never exposes bucket credentials or public URLs.
 """
 
 from __future__ import annotations
@@ -13,8 +16,7 @@ import hmac
 import logging
 import os
 from datetime import datetime, timezone
-from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
@@ -25,9 +27,19 @@ logger = logging.getLogger("texlink.storage")
 
 def get_storage_status() -> dict:
     if os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
-        return {"provider": "supabase_storage", "persistent": True}
+        return {
+            "provider": "supabase_storage",
+            "persistent": True,
+            "bucket": (os.getenv("SUPABASE_STORAGE_BUCKET") or "texlink-private").strip(),
+        }
     if all(os.getenv(k) for k in ("S3_ENDPOINT_URL", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY")):
-        return {"provider": "s3_compatible", "persistent": True}
+        endpoint = (os.getenv("S3_ENDPOINT_URL") or "").lower()
+        provider = "cloudflare_r2" if "r2.cloudflarestorage.com" in endpoint else "s3_compatible"
+        return {
+            "provider": provider,
+            "persistent": True,
+            "bucket": (os.getenv("S3_BUCKET") or "").strip(),
+        }
     is_ephemeral = str(settings.UPLOAD_DIR).startswith("/tmp") or os.getenv("VERCEL") == "1"
     return {"provider": "local_filesystem", "persistent": not is_ephemeral}
 
@@ -56,6 +68,13 @@ def _hmac_sha256(key: bytes, msg: str) -> bytes:
     return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
 
 
+def _sigv4_signing_key(secret_key: str, date_stamp: str, region: str, service: str = "s3") -> bytes:
+    k_date = _hmac_sha256(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _hmac_sha256(k_date, region)
+    k_service = _hmac_sha256(k_region, service)
+    return _hmac_sha256(k_service, "aws4_request")
+
+
 def _s3_signed_headers(cfg: dict, method: str, key: str, payload: bytes = b"", content_type: str = "") -> tuple[str, dict[str, str]]:
     now = datetime.now(timezone.utc)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
@@ -82,16 +101,70 @@ def _s3_signed_headers(cfg: dict, method: str, key: str, payload: bytes = b"", c
     scope = f"{date_stamp}/{cfg['region']}/s3/aws4_request"
     string_to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical_req.encode("utf-8")).hexdigest()])
 
-    k_date = _hmac_sha256(("AWS4" + cfg["sk"]).encode("utf-8"), date_stamp)
-    k_region = _hmac_sha256(k_date, cfg["region"])
-    k_service = _hmac_sha256(k_region, "s3")
-    k_signing = _hmac_sha256(k_service, "aws4_request")
+    k_signing = _sigv4_signing_key(cfg["sk"], date_stamp, cfg["region"], "s3")
     sig = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
 
     auth = f"AWS4-HMAC-SHA256 Credential={cfg['ak']}/{scope}, SignedHeaders={signed_headers}, Signature={sig}"
     req_headers = {k: v for k, v in headers.items() if k != "host"}
     req_headers["Authorization"] = auth
     return url, req_headers
+
+
+def build_s3_presigned_get_url(cfg: dict, key: str, expires_in: int = 120, now: datetime | None = None) -> str:
+    """Generate an AWS SigV4 presigned GET URL for private Cloudflare R2 / S3 objects."""
+    ttl = max(30, min(int(expires_in), 3600))
+    ts = now or datetime.now(timezone.utc)
+    amz_date = ts.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = ts.strftime("%Y%m%d")
+    parsed = urlparse(cfg["endpoint"])
+    host = parsed.netloc
+    encoded_key = quote(key.lstrip("/"), safe="/-_.~")
+    canonical_uri = f"/{cfg['bucket']}/{encoded_key}"
+    scope = f"{date_stamp}/{cfg['region']}/s3/aws4_request"
+
+    query_params = [
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+        ("X-Amz-Credential", f"{cfg['ak']}/{scope}"),
+        ("X-Amz-Date", amz_date),
+        ("X-Amz-Expires", str(ttl)),
+        ("X-Amz-SignedHeaders", "host"),
+    ]
+    canonical_qs = "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in sorted(query_params))
+    canonical_headers = f"host:{host}\n"
+    canonical_req = "\n".join(["GET", canonical_uri, canonical_qs, canonical_headers, "host", "UNSIGNED-PAYLOAD"])
+    string_to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical_req.encode("utf-8")).hexdigest()])
+
+    k_signing = _sigv4_signing_key(cfg["sk"], date_stamp, cfg["region"], "s3")
+    sig = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{cfg['endpoint']}{canonical_uri}?{canonical_qs}&X-Amz-Signature={sig}"
+
+
+def generate_signed_url(key: str, expires_in: int = 120) -> str | None:
+    """Return a short-lived signed GET URL for cloud storage, or None when using local fallback."""
+    ttl = max(30, min(int(expires_in), 3600))
+    sb = _supabase_cfg()
+    if sb:
+        base_url, service_key, bucket = sb
+        sign_url = f"{base_url}/storage/v1/object/sign/{bucket}/{quote(key.lstrip('/'), safe='/-_.~')}"
+        try:
+            r = httpx.post(
+                sign_url,
+                json={"expiresIn": ttl},
+                headers={"Authorization": f"Bearer {service_key}", "apikey": service_key},
+                timeout=10.0,
+            )
+            if r.status_code == 200:
+                signed_path = (r.json() or {}).get("signedURL") or ""
+                if signed_path:
+                    return f"{base_url}/storage/v1{signed_path}" if signed_path.startswith("/") else signed_path
+        except Exception:
+            logger.warning("Supabase signed URL generation failed")
+        return None
+
+    s3 = _s3_cfg()
+    if s3:
+        return build_s3_presigned_get_url(s3, key, expires_in=ttl)
+    return None
 
 
 def put_object(key: str, raw: bytes, content_type: str) -> str:
@@ -121,9 +194,9 @@ def put_object(key: str, raw: bytes, content_type: str) -> str:
         url, headers = _s3_signed_headers(s3, "PUT", key, raw, content_type)
         r = httpx.put(url, content=raw, headers=headers, timeout=20.0)
         if r.status_code not in (200, 201, 204):
-            logger.error("S3 storage upload failed (%s)", r.status_code)
+            logger.error("S3/R2 storage upload failed (%s)", r.status_code)
             raise RuntimeError("تعذر حفظ الملف في وحدة التخزين الدائمة")
-        return "s3_compatible"
+        return "cloudflare_r2" if "r2.cloudflarestorage.com" in s3["endpoint"].lower() else "s3_compatible"
 
     # Local filesystem fallback (dev/tests only)
     upload_dir = settings.UPLOAD_DIR

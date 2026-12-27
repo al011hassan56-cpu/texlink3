@@ -389,7 +389,6 @@ window.V4Extra = {
         try {
           const fd = Object.fromEntries(new FormData(e.target).entries());
           const res = await TexlinkAPI.post('/api/auth/change-password', fd);
-          if (res.access_token) TexlinkAPI.setToken(res.access_token);
           e.target.reset();
           UI.toast(res.message || 'تم تغيير كلمة المرور');
         } catch (err) {

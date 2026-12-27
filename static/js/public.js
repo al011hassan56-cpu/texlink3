@@ -536,8 +536,7 @@ window.PublicViews = {
       e.preventDefault();
       const fd = new FormData(e.target);
       try {
-        const res = await TexlinkAPI.post('/api/auth/login', Object.fromEntries(fd.entries()));
-        TexlinkAPI.setToken(res.access_token);
+        await TexlinkAPI.post('/api/auth/login', Object.fromEntries(fd.entries()));
         await App.loadUser();
         App.goWorkspace();
       } catch (err) {
@@ -582,8 +581,7 @@ window.PublicViews = {
       e.preventDefault();
       const fd = new FormData(e.target);
       try {
-        const res = await TexlinkAPI.post('/api/auth/signup', Object.fromEntries(fd.entries()));
-        TexlinkAPI.setToken(res.access_token);
+        await TexlinkAPI.post('/api/auth/signup', Object.fromEntries(fd.entries()));
         UI.toast('تم إنشاء الحساب بنجاح');
         await App.loadUser();
         App.goWorkspace();

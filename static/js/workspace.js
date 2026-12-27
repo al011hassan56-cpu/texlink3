@@ -1369,10 +1369,6 @@ window.Workspace = {
 window.App = {
   user: null,
   async loadUser() {
-    if (!TexlinkAPI.getToken()) {
-      this.user = null;
-      return null;
-    }
     try {
       this.user = await TexlinkAPI.get('/api/auth/me');
     } catch (_) {

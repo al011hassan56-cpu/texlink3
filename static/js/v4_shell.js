@@ -389,8 +389,7 @@ window.V4Shell = {
       document.getElementById('v4-login-form').onsubmit = async (e) => {
         e.preventDefault();
         try {
-          const res = await TexlinkAPI.post('/api/auth/login', Object.fromEntries(new FormData(e.target).entries()));
-          TexlinkAPI.setToken(res.access_token);
+          await TexlinkAPI.post('/api/auth/login', Object.fromEntries(new FormData(e.target).entries()));
           await App.loadUser();
           UI.closeModal();
           V4Shell.go(afterView || 'feed');
@@ -486,9 +485,8 @@ window.V4Shell = {
             delete payload.org_type;
           }
           if (window.V4Growth) Object.assign(payload, V4Growth.getAttributionPayload());
-          const res = await TexlinkAPI.post('/api/auth/signup', payload);
+          await TexlinkAPI.post('/api/auth/signup', payload);
           if (window.V4Growth) V4Growth.clearAttribution();
-          TexlinkAPI.setToken(res.access_token);
           await App.loadUser();
           UI.closeModal();
           V4Extra.openOnboardingModal();

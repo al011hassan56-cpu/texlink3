@@ -1,15 +1,19 @@
-"""TEXLINK — Safe Read-Only SQLite to PostgreSQL Export Utility.
+"""TEXLINK — Safe Read-Only SQLite to PostgreSQL Export Utility (Neon-compatible).
 
 Reads a SQLite database in read-only mode (NEVER mutates texlink.db) and writes:
-  - postgres_schema.sql : PostgreSQL DDL translated from SQLite tables & indexes
-  - postgres_data.sql   : Transactional INSERT statements with sequence resets
+  - postgres_schema.sql      : PostgreSQL DDL (tables + indexes) without forward-ref failures
+  - postgres_data.sql        : Transactional INSERT statements with sequence resets
+  - postgres_constraints.sql : Deferred ALTER TABLE ... FOREIGN KEY constraints (safe on Neon without superuser!)
+  - pg_verify_counts.sql     : Post-migration row-count verification query
+
+No `SET session_replication_role = 'replica'` is emitted, so exports apply cleanly on
+Neon PostgreSQL, Supabase PostgreSQL, and restricted managed roles.
 
 Usage:
   python scripts/export_sqlite_to_postgres.py --db texlink.db --out exports/pg_migration
 """
 
 import argparse
-import os
 import re
 import sqlite3
 from pathlib import Path
@@ -56,6 +60,30 @@ def _convert_default(dflt: str | None) -> str:
     return f" DEFAULT {raw}"
 
 
+def _topo_sort_tables(tables: list[str], fk_map: dict[str, set[str]]) -> list[str]:
+    """Best-effort topological sort so parent tables precede child tables."""
+    remaining = list(tables)
+    ordered: list[str] = []
+    seen: set[str] = set()
+    while remaining:
+        progressed = False
+        next_rem: list[str] = []
+        for t in remaining:
+            deps = {d for d in fk_map.get(t, set()) if d != t and d in tables}
+            if deps.issubset(seen):
+                ordered.append(t)
+                seen.add(t)
+                progressed = True
+            else:
+                next_rem.append(t)
+        if not progressed:
+            # Break cycles deterministically (constraints are applied after data load anyway)
+            ordered.extend(sorted(next_rem))
+            break
+        remaining = next_rem
+    return ordered
+
+
 def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict:
     db_file = Path(db_path).resolve()
     if not db_file.exists():
@@ -76,24 +104,43 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
         ).fetchall()
     ]
 
+    fk_map: dict[str, set[str]] = {}
+    fk_rows_by_table: dict[str, list] = {}
+    for table in tables:
+        fks = cur.execute(f"PRAGMA foreign_key_list({pg_quote_ident(table)})").fetchall()
+        fk_rows_by_table[table] = fks
+        fk_map[table] = {fk["table"] for fk in fks}
+
+    ordered_tables = _topo_sort_tables(tables, fk_map)
+
     schema_lines = [
-        "-- TEXLINK PostgreSQL Schema (auto-exported from SQLite, read-only)",
-        "-- Review constraints/types before applying to production Neon/Supabase PostgreSQL.",
+        "-- TEXLINK PostgreSQL Schema (auto-exported from SQLite, read-only, Neon-compatible)",
+        "-- Apply order: 1) postgres_schema.sql  2) postgres_data.sql  3) postgres_constraints.sql  4) pg_verify_counts.sql",
+        "BEGIN;",
+        "",
+    ]
+    constraint_lines = [
+        "-- TEXLINK PostgreSQL Deferred Foreign Key Constraints (Neon-compatible, no superuser required)",
         "BEGIN;",
         "",
     ]
     data_lines = [
-        "-- TEXLINK PostgreSQL Data Export",
+        "-- TEXLINK PostgreSQL Data Export (ordered parents-first; Neon-compatible, no superuser required)",
         "-- Note: Review/sanitize any demo or sensitive records before importing to production.",
         "BEGIN;",
-        "SET session_replication_role = 'replica';",
         "",
     ]
+    verify_lines = [
+        "-- TEXLINK Post-Migration Row Count Verification",
+        "SELECT table_name, expected_rows, actual_rows, (expected_rows = actual_rows) AS ok FROM (",
+    ]
+    verify_unions: list[str] = []
 
     total_rows = 0
-    for table in tables:
+    total_fks = 0
+    for table in ordered_tables:
         cols = cur.execute(f"PRAGMA table_info({pg_quote_ident(table)})").fetchall()
-        fks = cur.execute(f"PRAGMA foreign_key_list({pg_quote_ident(table)})").fetchall()
+        fks = fk_rows_by_table[table]
         pk_cols = [c["name"] for c in sorted(cols, key=lambda x: x["pk"]) if c["pk"] > 0]
 
         table_sql_row = cur.execute(
@@ -120,20 +167,30 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
         if pk_cols:
             col_defs.append(f"  PRIMARY KEY ({', '.join(pg_quote_ident(p) for p in pk_cols)})")
 
-        for fk in fks:
-            on_del = fk["on_delete"] if fk["on_delete"] and fk["on_delete"] != "NO ACTION" else ""
-            fk_clause = (
-                f"  FOREIGN KEY ({pg_quote_ident(fk['from'])}) "
-                f"REFERENCES {pg_quote_ident(fk['table'])}({pg_quote_ident(fk['to'])})"
-            )
-            if on_del:
-                fk_clause += f" ON DELETE {on_del}"
-            col_defs.append(fk_clause)
-
         schema_lines.append(f"CREATE TABLE IF NOT EXISTS {pg_quote_ident(table)} (")
         schema_lines.append(",\n".join(col_defs))
         schema_lines.append(");")
         schema_lines.append("")
+
+        for idx_fk, fk in enumerate(fks, 1):
+            if fk["table"] not in tables:
+                continue
+            on_del = fk["on_delete"] if fk["on_delete"] and fk["on_delete"] != "NO ACTION" else ""
+            cname = f"fk_{table}_{fk['from']}_{idx_fk}"[:63]
+            on_del_sql = f" ON DELETE {on_del}" if on_del else ""
+            constraint_lines.append(
+                f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{cname}') THEN "
+                f"ALTER TABLE {pg_quote_ident(table)} ADD CONSTRAINT {pg_quote_ident(cname)} "
+                f"FOREIGN KEY ({pg_quote_ident(fk['from'])}) REFERENCES {pg_quote_ident(fk['table'])}({pg_quote_ident(fk['to'])}){on_del_sql}; "
+                f"END IF; END $$;"
+            )
+            total_fks += 1
+
+        row_count = cur.execute(f"SELECT COUNT(*) FROM {pg_quote_ident(table)}").fetchone()[0]
+        verify_unions.append(
+            f"  SELECT '{table}' AS table_name, {row_count}::bigint AS expected_rows, "
+            f"(SELECT COUNT(*) FROM {pg_quote_ident(table)}) AS actual_rows"
+        )
 
         if include_data:
             rows = cur.execute(f"SELECT * FROM {pg_quote_ident(table)}").fetchall()
@@ -142,7 +199,7 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
                 col_list = ", ".join(pg_quote_ident(c) for c in col_names)
                 for row in rows:
                     vals = ", ".join(pg_literal(row[c]) for c in col_names)
-                    data_lines.append(f"INSERT INTO {pg_quote_ident(table)} ({col_list}) VALUES ({vals});")
+                    data_lines.append(f"INSERT INTO {pg_quote_ident(table)} ({col_list}) VALUES ({vals}) ON CONFLICT DO NOTHING;")
                     total_rows += 1
                 if seq_col:
                     data_lines.append(
@@ -161,10 +218,24 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
             idx_sql = re.sub(r"^CREATE\s+(UNIQUE\s+)?INDEX\s+", r"CREATE \1INDEX IF NOT EXISTS ", idx_sql, flags=re.IGNORECASE)
         schema_lines.append(idx_sql + ";")
     schema_lines.extend(["", "COMMIT;", ""])
-    data_lines.extend(["SET session_replication_role = 'origin';", "COMMIT;", ""])
+    constraint_lines.extend(["", "COMMIT;", ""])
+    data_lines.extend(["COMMIT;", ""])
+
+    if verify_unions:
+        verify_lines.append("\n  UNION ALL\n".join(verify_unions))
+        verify_lines.append(") t ORDER BY ok ASC, table_name ASC;")
+    else:
+        verify_lines.append("  SELECT '' AS table_name, 0::bigint AS expected_rows, 0::bigint AS actual_rows")
+        verify_lines.append(") t;")
 
     schema_file = out_path / "postgres_schema.sql"
     schema_file.write_text("\n".join(schema_lines), encoding="utf-8")
+
+    constraints_file = out_path / "postgres_constraints.sql"
+    constraints_file.write_text("\n".join(constraint_lines), encoding="utf-8")
+
+    verify_file = out_path / "pg_verify_counts.sql"
+    verify_file.write_text("\n".join(verify_lines) + "\n", encoding="utf-8")
 
     data_file = None
     if include_data:
@@ -175,24 +246,32 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
     return {
         "tables": len(tables),
         "indexes": len(indexes),
+        "foreign_keys": total_fks,
         "rows_exported": total_rows,
         "schema_file": str(schema_file),
+        "constraints_file": str(constraints_file),
+        "verify_file": str(verify_file),
         "data_file": str(data_file) if data_file else None,
     }
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Export TEXLINK SQLite DB to PostgreSQL SQL scripts (read-only).")
+    parser = argparse.ArgumentParser(description="Export TEXLINK SQLite DB to Neon-compatible PostgreSQL SQL scripts (read-only).")
     parser.add_argument("--db", default="texlink.db", help="Path to source SQLite DB")
     parser.add_argument("--out", default="exports/pg_migration", help="Output directory")
     parser.add_argument("--schema-only", action="store_true", help="Export DDL schema only without row data")
     args = parser.parse_args()
 
     result = export_sqlite(args.db, args.out, include_data=not args.schema_only)
-    print(f"Export complete: tables={result['tables']}, indexes={result['indexes']}, rows={result['rows_exported']}")
-    print(f"  Schema: {result['schema_file']}")
+    print(
+        f"Export complete: tables={result['tables']}, indexes={result['indexes']}, "
+        f"fks={result['foreign_keys']}, rows={result['rows_exported']}"
+    )
+    print(f"  1. Schema:      {result['schema_file']}")
     if result["data_file"]:
-        print(f"  Data:   {result['data_file']}")
+        print(f"  2. Data:        {result['data_file']}")
+    print(f"  3. Constraints: {result['constraints_file']}")
+    print(f"  4. Verify:      {result['verify_file']}")
 
 
 if __name__ == "__main__":

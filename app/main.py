@@ -146,10 +146,68 @@ _RATE_RULES: dict[str, tuple[int, int]] = {
 }
 
 
+def _is_trusted_origin(origin_value: str, request: Request) -> bool:
+    """Check whether an Origin/Referer URL matches this server or an explicitly allowed origin."""
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(origin_value)
+        if not parsed.scheme or not parsed.netloc:
+            return False
+        candidate = f"{parsed.scheme}://{parsed.netloc}".lower()
+    except Exception:
+        return False
+
+    # Same host as the incoming request (supports proxies via Host header)
+    req_host = (request.headers.get("host") or "").strip().lower()
+    if req_host and parsed.netloc.lower() == req_host:
+        return True
+    if candidate in {o.lower().rstrip("/") for o in _exact_origins if o != "*"}:
+        return True
+    if _cors_regex and re.match(_cors_regex, candidate):
+        return True
+    return False
+
+
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_CSP_FRAME_ANCESTORS = (
+    "frame-ancestors 'self' https://huggingface.co https://*.hf.space"
+    if settings.ALLOW_HF_IFRAME
+    else "frame-ancestors 'none'"
+)
+_FULL_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: blob: https:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    f"{_CSP_FRAME_ANCESTORS}"
+)
+
+
 @app.middleware("http")
 async def security_and_rate_limit_middleware(request: Request, call_next):
     req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
     request.state.request_id = req_id
+
+    # CSRF protection for cookie-authenticated unsafe requests (Bearer API clients unaffected)
+    if (
+        request.method in _UNSAFE_METHODS
+        and request.cookies.get("texlink_token")
+        and not (request.headers.get("Authorization") or "").startswith("Bearer ")
+    ):
+        origin_hdr = (request.headers.get("Origin") or "").strip()
+        referer_hdr = (request.headers.get("Referer") or "").strip()
+        source = origin_hdr or referer_hdr
+        if source and not _is_trusted_origin(source, request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "تم رفض الطلب لعدم تطابق مصدر الحماية (CSRF)", "request_id": req_id},
+                headers={"X-Request-ID": req_id},
+            )
 
     if settings.RATE_LIMIT_ENABLED and request.method == "POST":
         rule = _RATE_RULES.get(request.url.path)
@@ -172,9 +230,8 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Request-ID"] = req_id
     response.headers["X-Content-Type-Options"] = "nosniff"
-    if settings.ALLOW_HF_IFRAME:
-        response.headers["Content-Security-Policy"] = "frame-ancestors 'self' https://huggingface.co https://*.hf.space"
-    else:
+    response.headers["Content-Security-Policy"] = _FULL_CSP
+    if not settings.ALLOW_HF_IFRAME:
         response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
@@ -332,8 +389,8 @@ def serve_favicon():
 def pwa_service_worker():
     from fastapi.responses import PlainTextResponse
     js = """// TEXLINK Safe Static-Only Service Worker (never caches private API/auth responses)
-const CACHE = 'texlink-v4-static-8';
-const ASSETS = ['/static/css/texlink.css?v=4.8', '/static/css/v4.css?v=4.8', '/favicon.svg'];
+const CACHE = 'texlink-v4-static-9';
+const ASSETS = ['/static/css/texlink.css?v=4.9', '/static/css/v4.css?v=4.9', '/favicon.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
   self.skipWaiting();

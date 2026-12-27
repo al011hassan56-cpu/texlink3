@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS services_directory (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- 4. INSTITUTIONAL SERVICE REQUESTS, COMMERCIAL PROPOSALS, CONTRACTS & INTERNAL TASKS
+-- 4. INSTITUTIONAL SERVICE REQUESTS, COMMERCIAL PROPOSALS & CONTRACTS
 CREATE TABLE IF NOT EXISTS service_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     request_number TEXT NOT NULL UNIQUE,
@@ -265,22 +265,6 @@ CREATE TABLE IF NOT EXISTS contracts (
     signed_by_client INTEGER REFERENCES users(id),
     signed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS internal_tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    service_request_id INTEGER REFERENCES service_requests(id) ON DELETE CASCADE,
-    order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    department TEXT NOT NULL DEFAULT 'sourcing' CHECK(department IN ('sourcing', 'manufacturing', 'wholesale', 'private_label', 'bd', 'finance', 'qc')),
-    assigned_to_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    requires_approval INTEGER NOT NULL DEFAULT 0,
-    approval_status TEXT NOT NULL DEFAULT 'none' CHECK(approval_status IN ('none', 'pending', 'approved', 'rejected')),
-    status TEXT NOT NULL DEFAULT 'todo' CHECK(status IN ('todo', 'in_progress', 'done', 'blocked')),
-    due_date TEXT,
-    notes TEXT DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- 5. PROCUREMENT (INTERNAL SOURCING & SUPPLIER QUOTES)
@@ -450,6 +434,22 @@ CREATE TABLE IF NOT EXISTS orders (
     delivery_address TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'created' CHECK(status IN ('created', 'confirmed', 'in_production', 'qc_passed', 'shipped', 'delivered', 'completed', 'disputed', 'cancelled')),
     created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS internal_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    service_request_id INTEGER REFERENCES service_requests(id) ON DELETE CASCADE,
+    order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'sourcing' CHECK(department IN ('sourcing', 'manufacturing', 'wholesale', 'private_label', 'bd', 'finance', 'qc')),
+    assigned_to_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    requires_approval INTEGER NOT NULL DEFAULT 0,
+    approval_status TEXT NOT NULL DEFAULT 'none' CHECK(approval_status IN ('none', 'pending', 'approved', 'rejected')),
+    status TEXT NOT NULL DEFAULT 'todo' CHECK(status IN ('todo', 'in_progress', 'done', 'blocked')),
+    due_date TEXT,
+    notes TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
