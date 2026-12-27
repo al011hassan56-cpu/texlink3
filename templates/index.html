@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TEXLINK 4.0 | الشبكة المهنية لصناعة الملابس والمنسوجات</title>
   <meta name="description" content="TEXLINK — الشبكة المهنية والاجتماعية والتجارية المستقلة لصناعة الملابس والمنسوجات." />
   <meta property="og:title" content="TEXLINK 4.0 — Apparel & Textile Professional Network" />
@@ -15,8 +15,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
-  <link rel="stylesheet" href="/static/css/texlink.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/v4.css?v=4.2" />
+  <link rel="stylesheet" href="/static/css/texlink.css?v=4.6" />
+  <link rel="stylesheet" href="/static/css/v4.css?v=4.6" />
 </head>
 <body data-app-theme="light">
   <div id="app-root">
@@ -42,34 +42,28 @@
 
     <main>
       <section class="v4-hero">
-        <div class="container v4-hero-grid">
-          <div>
-            <span class="hero-badge">TEXLINK 4.0 • شبكة صناعة الملابس والمنسوجات</span>
-            <h1 class="v4-hero-title">الصناعة واحدة... <span style="color:#B8F135;">والآن متصلة في مكان واحد</span></h1>
-            <p class="v4-hero-sub">
-              الشبكة المهنية والاجتماعية المستقلة لربط مصانع الملابس، موردي الأقمشة والغزول، البراندات، المصممين، وخبراء الصناعة في مصر والشرق الأوسط.
-            </p>
-            <div class="v4-hero-cta">
-              <button type="button" class="btn btn-lime" style="padding:11px 20px;" onclick="window.V4Shell && V4Shell.openAuth('signup')">إنشاء حساب مجاني</button>
-              <button type="button" class="btn btn-nav-ghost" style="padding:11px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.2)!important;" onclick="window.V4Shell && V4Shell.go('feed')">استكشف الموجز</button>
-              <button type="button" class="btn btn-nav-ghost" style="padding:11px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.2)!important;" onclick="window.V4Shell && V4Shell.go('directory')">تصفح دليل المصانع</button>
-            </div>
+        <div class="container v4-hero-conversion">
+          <span class="hero-badge">TEXLINK • شبكة تشغيل صناعة الملابس والمنسوجات</span>
+          <h1 class="v4-hero-title" id="tl-hero-title">عندك طلبية ملابس ومش لاقي مصنع؟</h1>
+          <p class="v4-hero-sub" id="tl-hero-desc">
+            ابعت نوع القطعة والكمية وميعاد التسليم، وهنراجع طلبك ونرشحلك المناسب على واتساب.
+          </p>
+          <div class="v4-hero-cta">
+            <button type="button" id="tl-hero-cta" class="btn btn-lime" style="padding:13px 26px;font-size:15px;font-weight:900;" onclick="window.V4Conversion && V4Conversion.openOrderModal('hero')">ابعت طلبيتك مجاناً</button>
+            <button type="button" class="btn btn-nav-ghost" style="padding:12px 18px;background:rgba(255,255,255,0.08)!important;color:#fff!important;border-color:rgba(255,255,255,0.22)!important;" onclick="window.V4Modules && window.V4Shell && (V4Modules.dirFilter.org_type='factory', V4Shell.go('directory'))">تصفح المصانع</button>
           </div>
-          <div class="hero-metrics">
-            <div class="metric-box"><div class="metric-val" style="color:#B8F135;">{{ stats.companies if stats else 0 }}</div><div class="metric-lbl">شركات بالدليل</div></div>
-            <div class="metric-box"><div class="metric-val" style="color:#10B981;">{{ stats.professionals if stats else 0 }}</div><div class="metric-lbl">محترفون وخبراء</div></div>
-            <div class="metric-box"><div class="metric-val">{{ stats.products if stats else 0 }}</div><div class="metric-lbl">منتجات وخامات</div></div>
-            <div class="metric-box"><div class="metric-val">{{ stats.events if stats else 0 }}</div><div class="metric-lbl">فعاليات صناعية</div></div>
+          <div style="margin-top:14px;">
+            <a href="#signup" id="tl-hero-secondary" style="color:#B8F135;font-size:13px;font-weight:700;text-decoration:underline;" onclick="window.V4Shell && V4Shell.openAuth('signup');return false;">عندك مصنع أو بتورّد خامات؟ سجّل هنا</a>
           </div>
         </div>
       </section>
 
       <section class="container section-pad">
-        <div class="v4-modules-grid">
-          <article class="v4-feature-card"><h3>الموجز الاجتماعي (Feed)</h3><p>منشورات تخصصية، استطلاعات رأي، تفاعلات، تعليقات، وحفظ المحتوى.</p></article>
-          <article class="v4-feature-card"><h3>دليل الصناعة الذكي</h3><p>20 قطاعاً صناعياً • بحث بالمحافظة والتخصص وحالة التوثيق.</p></article>
-          <article class="v4-feature-card"><h3>اكتشاف المنتجات والخدمات</h3><p>استكشف الكتالوجات وأرسل استفسارات أعمال مباشرة بدون بوابات دفع.</p></article>
-          <article class="v4-feature-card"><h3>TEXLINK Intelligence</h3><p>مساعد بحث ذكي بالعربية والإنجليزية مرتبط بقاعدة البيانات فقط.</p></article>
+        <h2 style="font-size:20px;font-weight:900;margin:0 0 14px;">إزاي بنشتغل؟</h2>
+        <div class="v4-how-grid">
+          <article class="v4-feature-card"><div class="v4-step-num">1</div><h3>ابعت طلبك</h3><p>حدد نوع القطعة والكمية وميعاد التسليم المطلوب بدون الحاجة لإنشاء حساب.</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">2</div><h3>بنراجع احتياجاتك</h3><p>نفهم مواصفات التصنيع والكميات المناسبة لطلبيتك.</p></article>
+          <article class="v4-feature-card"><div class="v4-step-num">3</div><h3>نرشحلك وانت تقرر</h3><p>تتعرف على الخيارات المناسبة وتتواصل وتختار بنفسك.</p></article>
         </div>
       </section>
     </main>
@@ -78,12 +72,14 @@
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
   <div id="modal-root"></div>
 
-  <script src="/static/js/api.js?v=4.2"></script>
-  <script src="/static/js/components.js?v=4.2"></script>
-  <script src="/static/js/v4_social.js?v=4.2"></script>
-  <script src="/static/js/v4_modules.js?v=4.2"></script>
-  <script src="/static/js/v4_extra.js?v=4.2"></script>
-  <script src="/static/js/v4_shell.js?v=4.3"></script>
+  <script src="/static/js/api.js?v=4.6"></script>
+  <script src="/static/js/components.js?v=4.6"></script>
+  <script src="/static/js/v4_social.js?v=4.6"></script>
+  <script src="/static/js/v4_modules.js?v=4.6"></script>
+  <script src="/static/js/v4_extra.js?v=4.6"></script>
+  <script src="/static/js/v4_growth.js?v=4.6"></script>
+  <script src="/static/js/v4_conversion.js?v=4.6"></script>
+  <script src="/static/js/v4_shell.js?v=4.6"></script>
   <script>
     window.App = window.App || {
       user: null,
@@ -104,6 +100,8 @@
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
     document.addEventListener('DOMContentLoaded', () => {
+      if (window.V4Growth && typeof window.V4Growth.captureUrlAttribution === 'function') window.V4Growth.captureUrlAttribution();
+      if (window.V4Conversion && typeof window.V4Conversion.boot === 'function') window.V4Conversion.boot();
       if (window.V4Shell && typeof window.V4Shell.boot === 'function') window.V4Shell.boot();
     });
   </script>

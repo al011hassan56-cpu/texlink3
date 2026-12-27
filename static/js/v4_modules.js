@@ -30,13 +30,13 @@ window.V4Modules = {
       ['carrier', 'شحن ولوجيستيات'],
     ];
     const govs = ['', ...((data.governorates && data.governorates.length) ? data.governorates : ['القاهرة', 'الشرقية', 'الإسكندرية', 'الغربية'])];
-    const adHtml = ads.map((a) => `<div class="v4-ad-card"><div class="v4-ad-label">راعي الدليل • ${UI.esc(a.org_name || a.title)}</div><strong>${UI.esc(a.headline)}</strong> <button class="btn btn-charcoal btn-sm" style="margin-inline-start:8px;padding:6px 12px;" onclick="V4Modules.clickAd(${a.id}, '${UI.esc(a.target_url || '')}')">${UI.esc(a.cta_label)}</button></div>`).join('');
+    const adHtml = ads.map((a) => `<div class="v4-ad-card"><div class="v4-ad-label">راعي الدليل • ${UI.esc(a.org_name || a.title)}</div><strong>${UI.esc(a.headline)}</strong> <button class="btn btn-charcoal btn-sm" style="margin-inline-start:8px;padding:6px 12px;" data-ad-id="${a.id}" data-ad-url="${UI.esc(UI.safeUrl(a.target_url))}" onclick="V4Modules.clickAd(Number(this.dataset.adId), this.dataset.adUrl)">${UI.esc(a.cta_label)}</button></div>`).join('');
 
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px;">
         <div>
           <h2 style="margin:0;font-size:18px;font-weight:900;">دليل الصناعة الذكي</h2>
-          <div style="font-size:11.5px;color:var(--tl-muted);">20 قطاعاً صناعياً • بيانات موثقة بدون تخمين</div>
+          <div style="font-size:11.5px;color:var(--tl-muted);">بحث بالقطاع والمحافظة والتخصص وحالة التوثيق</div>
         </div>
         <button type="button" class="v4-chip ${f.verified_only ? 'gov-active' : ''}" onclick="V4Modules.dirFilter.verified_only=!V4Modules.dirFilter.verified_only;V4Modules.renderDirectory(document.getElementById('v4-content'));">موثق فقط</button>
       </div>
@@ -51,7 +51,7 @@ window.V4Modules = {
 
       <div class="v4-chip-strip" style="padding-top:0;">
         <span style="font-size:11px;font-weight:700;color:var(--tl-muted);flex-shrink:0;">المحافظة:</span>
-        ${govs.map((g) => `<button type="button" class="v4-chip subtle ${f.governorate === g ? 'gov-active' : ''}" onclick="V4Modules.dirFilter.governorate='${UI.esc(g)}';V4Modules.renderDirectory(document.getElementById('v4-content'));">${g ? UI.esc(g) : 'الكل'}</button>`).join('')}
+        ${govs.map((g) => `<button type="button" class="v4-chip subtle ${f.governorate === g ? 'gov-active' : ''}" data-gov="${UI.esc(g)}" onclick="V4Modules.dirFilter.governorate=this.dataset.gov;V4Modules.renderDirectory(document.getElementById('v4-content'));">${g ? UI.esc(g) : 'الكل'}</button>`).join('')}
       </div>
 
       ${adHtml}
@@ -74,8 +74,8 @@ window.V4Modules = {
               ${caps.length ? `<div class="v4-post-tags">${caps.map((cap) => `<span class="v4-tag cap">${UI.esc(cap)}</span>`).join('')}</div>` : ''}
               <div class="v4-dir-card-actions">
                 <button type="button" class="btn-charcoal" onclick="V4Shell.go('company', ${c.id})">الملف</button>
-                <button type="button" class="btn-lime" onclick="V4Extra.inquiryModal(${c.id}, '${UI.esc(c.name)}', 'company')">استفسار</button>
-                <button type="button" style="background:var(--tl-surface-subtle);color:var(--tl-text);" onclick="V4Social.toggleFollow('org', ${c.id})">${c.is_following ? 'متابَع' : 'متابعة'}</button>
+                <button type="button" class="btn-lime" data-org-id="${c.id}" data-org-name="${UI.esc(c.name)}" onclick="V4Extra.inquiryModal(Number(this.dataset.orgId), this.dataset.orgName, 'company')">استفسار</button>
+                <button type="button" style="background:var(--tl-surface-subtle);color:var(--tl-text);" onclick="V4Social.toggleFollow('org', ${c.id}, this)">${c.is_following ? 'متابَع' : 'متابعة'}</button>
               </div>
             </div>
           `;
@@ -113,7 +113,7 @@ window.V4Modules = {
       TexlinkAPI.get('/api/v4/services').catch(() => []),
       TexlinkAPI.get('/api/v4/ads/serve?placement=market&limit=1').catch(() => ({ items: [] })),
     ]);
-    const adHtml = (adsRes.items || []).map((a) => `<div class="v4-ad-card"><div class="v4-ad-label">محتوى مموّل • ${UI.esc(a.org_name || a.title)}</div><strong>${UI.esc(a.headline)}</strong> <button class="btn btn-dark btn-sm" style="margin-inline-start:8px;" onclick="V4Modules.clickAd(${a.id}, '${UI.esc(a.target_url || '')}')">${UI.esc(a.cta_label)}</button></div>`).join('');
+    const adHtml = (adsRes.items || []).map((a) => `<div class="v4-ad-card"><div class="v4-ad-label">محتوى مموّل • ${UI.esc(a.org_name || a.title)}</div><strong>${UI.esc(a.headline)}</strong> <button class="btn btn-dark btn-sm" style="margin-inline-start:8px;" data-ad-id="${a.id}" data-ad-url="${UI.esc(UI.safeUrl(a.target_url))}" onclick="V4Modules.clickAd(Number(this.dataset.adId), this.dataset.adUrl)">${UI.esc(a.cta_label)}</button></div>`).join('');
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
         <h2 style="margin:0;">اكتشاف المنتجات والخدمات</h2>
@@ -129,7 +129,7 @@ window.V4Modules = {
             <div style="font-size:12px;color:#64748B;">${UI.esc(p.org_name)} • ${UI.esc(p.governorate)}</div>
             ${p.reference_price ? `<div style="font-size:14.5px;font-weight:800;color:#111315;margin:8px 0;">${UI.fmtMoney(p.reference_price)} / ${UI.esc(p.unit)}</div>` : ''}
             <div style="display:flex;gap:6px;margin-top:8px;">
-              <button class="btn btn-primary btn-sm" onclick="V4Extra.inquiryModal(${p.org_id}, '${UI.esc(p.org_name)}', 'product', ${p.id})">استفسار</button>
+              <button class="btn btn-primary btn-sm" data-org-id="${p.org_id}" data-org-name="${UI.esc(p.org_name)}" onclick="V4Extra.inquiryModal(Number(this.dataset.orgId), this.dataset.orgName, 'product', ${p.id})">استفسار</button>
               <button class="btn btn-outline btn-sm" onclick="V4Shell.go('company', ${p.org_id})">المورد</button>
             </div>
           </div>
@@ -143,7 +143,7 @@ window.V4Modules = {
             <div style="font-weight:800;margin:6px 0 4px;">${UI.esc(s.service_name)}</div>
             <div style="font-size:12px;color:#64748B;">${UI.esc(s.org_name)} • ${UI.esc(s.governorate)}</div>
             <div style="display:flex;gap:6px;margin-top:8px;">
-              <button class="btn btn-primary btn-sm" onclick="V4Extra.inquiryModal(${s.org_id}, '${UI.esc(s.org_name)}', 'service', ${s.id})">استفسار</button>
+              <button class="btn btn-primary btn-sm" data-org-id="${s.org_id}" data-org-name="${UI.esc(s.org_name)}" onclick="V4Extra.inquiryModal(Number(this.dataset.orgId), this.dataset.orgName, 'service', ${s.id})">استفسار</button>
               <button class="btn btn-outline btn-sm" onclick="V4Shell.go('company', ${s.org_id})">الشركة</button>
             </div>
           </div>
@@ -414,7 +414,7 @@ window.V4Modules = {
             </div>
           </div>
           <div class="v4-chip-strip" style="padding:0;">
-            ${chips.map((c) => `<button type="button" class="v4-chip subtle" style="border:1px solid var(--tl-border);background:var(--tl-surface-subtle);font-size:11.5px;padding:6px 12px;" onclick="V4Modules.sendAiQuery('${UI.esc(c)}')">${UI.esc(c)}</button>`).join('')}
+            ${chips.map((c) => `<button type="button" class="v4-chip subtle" style="border:1px solid var(--tl-border);background:var(--tl-surface-subtle);font-size:11.5px;padding:6px 12px;" data-query="${UI.esc(c)}" onclick="V4Modules.sendAiQuery(this.dataset.query)">${UI.esc(c)}</button>`).join('')}
           </div>
         </div>
         <div class="v4-ai-stream" id="v4-ai-stream"></div>
@@ -576,14 +576,18 @@ window.V4Modules = {
   },
 
   // ---------- 10. TEXLINK 4.0 Independent Admin Control Center ----------
-  async renderAdmin(box) {
-    const [ov, vers, ads, reps, users] = await Promise.all([
+  async renderAdmin(box, userSearch = '') {
+    const [ov, vers, ads, reps, users, articles, mfgOrders] = await Promise.all([
       TexlinkAPI.get('/api/v4/admin/overview'),
       TexlinkAPI.get('/api/v4/verification/admin/requests'),
       TexlinkAPI.get('/api/v4/ads/mine'),
       TexlinkAPI.get('/api/v4/admin/reports').catch(() => []),
-      TexlinkAPI.get('/api/v4/admin/users').catch(() => []),
+      TexlinkAPI.get(`/api/v4/admin/users${userSearch ? `?q=${encodeURIComponent(userSearch)}` : ''}`).catch(() => []),
+      TexlinkAPI.get('/api/v4/media/articles?include_all=true').catch(() => []),
+      TexlinkAPI.get('/api/institutional/service-requests?business_unit=manufacturing_ops').catch(() => []),
     ]);
+    const pendingArts = (articles || []).filter((a) => a.status === 'pending_review');
+    const ordersList = Array.isArray(mfgOrders) ? mfgOrders : [];
     const m = ov.metrics;
     const h = ov.system_health;
     box.innerHTML = `
@@ -600,6 +604,36 @@ window.V4Modules = {
         <div class="v4-kpi-card"><div class="k">المجموعات</div><div class="v">${m.groups_active}</div></div>
         <div class="v4-kpi-card"><div class="k">الدورات / الشهادات</div><div class="v">${m.academy_courses} / ${m.academy_certificates}</div></div>
         <div class="v4-kpi-card"><div class="k">بلاغات مفتوحة</div><div class="v">${reps.filter((r) => r.status === 'pending').length}</div></div>
+      </div>
+      <div class="v4-card flat-shadow">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <h3 style="margin:0;">طلبات التصنيع الواردة (خاص بالإدارة فقط) (${ordersList.length})</h3>
+          <button class="btn btn-outline btn-sm" onclick="V4Shell.go('growth_admin','dashboard')">إحصائيات التحويل</button>
+        </div>
+        ${ordersList.map((ord) => `
+          <div style="padding:10px 0;border-bottom:1px solid var(--tl-border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <strong>${UI.esc(ord.request_number)} — ${UI.esc(ord.title)}</strong>
+              <div style="display:flex;gap:6px;align-items:center;">
+                ${ord.ab_variant ? `<span class="badge badge-info">Variant ${UI.esc(ord.ab_variant)}</span>` : ''}
+                ${UI.statusBadge(ord.status)}
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--tl-muted);margin-top:4px;line-height:1.6;">
+              الكمية: <strong>${UI.esc(ord.quantity ?? '-')} ${UI.esc(ord.unit || 'قطعة')}</strong> •
+              التسليم: <strong>${UI.esc(ord.expected_timeline || '-')}</strong> •
+              واتساب: <strong dir="ltr">${UI.esc(ord.contact_phone || '-')}</strong> •
+              المصدر: ${UI.esc(ord.utm_source || 'direct')}${ord.utm_campaign ? ` / ${UI.esc(ord.utm_campaign)}` : ''} •
+              التاريخ: ${UI.esc((ord.created_at || '').slice(0, 16))}
+            </div>
+            ${ord.specifications ? `<div style="font-size:12px;margin-top:4px;white-space:pre-wrap;color:var(--tl-text);">${UI.esc(ord.specifications)}</div>` : ''}
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+              ${ord.attachment_url ? `<a class="btn btn-outline btn-sm" href="${UI.esc(ord.attachment_url)}" target="_blank" rel="noopener">عرض المرفق (Admin Only)</a>` : ''}
+              <button class="btn btn-outline btn-sm" onclick="TexlinkAPI.put('/api/institutional/service-requests/${ord.id}/scope',{status:'under_review',scope_summary:'قيد مراجعة فريق TEXLINK'}).then(()=>V4Shell.go('admin4'))">قيد المراجعة</button>
+              <button class="btn btn-primary btn-sm" onclick="TexlinkAPI.put('/api/institutional/service-requests/${ord.id}/scope',{status:'scoped',scope_summary:'تم تأكيد جدية الطلب وجاري الترشيح'}).then(()=>V4Shell.go('admin4'))">تأهيل الطلب</button>
+            </div>
+          </div>
+        `).join('') || UI.emptyState('لا توجد طلبات تصنيع واردة حالياً')}
       </div>
       <div class="v4-card flat-shadow">
         <h3 style="margin:0 0 8px;font-size:13.5px;">ملخص نشاط المنظومة (بيانات قاعدة البيانات الحقيقية)</h3>
@@ -636,12 +670,29 @@ window.V4Modules = {
         </div>
         <div class="v4-card">
           <h3>إدارة المستخدمين (${users.length})</h3>
-          ${users.slice(0, 15).map((u) => `
-            <div style="padding:6px 0;border-bottom:1px solid #F1F5F9;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <div><strong>${UI.esc(u.full_name)}</strong> ${V4Shell.verifiedBadge(u.is_verified, '')}<div style="font-size:11.5px;color:#64748B;">${UI.esc(u.email)}</div></div>
+          <form style="display:flex;gap:6px;margin-bottom:10px;" onsubmit="event.preventDefault();V4Modules.renderAdmin(document.getElementById('v4-content'), this.q.value.trim());">
+            <input class="input" name="q" value="${UI.esc(userSearch)}" placeholder="ابحث بالاسم أو البريد..." />
+            <button class="btn btn-primary btn-sm" type="submit">بحث</button>
+          </form>
+          ${users.slice(0, 30).map((u) => `
+            <div style="padding:6px 0;border-bottom:1px solid var(--tl-border);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div><strong>${UI.esc(u.full_name)}</strong> ${V4Shell.verifiedBadge(u.is_verified, '')}<div style="font-size:11.5px;color:var(--tl-muted);">${UI.esc(u.email)}</div></div>
               ${u.platform_role !== 'admin' ? `<button class="btn btn-outline btn-sm" onclick="TexlinkAPI.put('/api/v4/admin/users/${u.id}/status',{is_active:${u.is_active ? 'false' : 'true'}}).then(()=>V4Shell.go('admin4'))">${u.is_active ? 'تعليق' : 'تفعيل'}</button>` : '<span class="badge badge-info">Admin</span>'}
             </div>
           `).join('')}
+        </div>
+        <div class="v4-card">
+          <h3>مراجعة المقالات المعلّقة (${pendingArts.length})</h3>
+          ${pendingArts.map((a) => `
+            <div style="padding:8px 0;border-bottom:1px solid var(--tl-border);">
+              <strong>${UI.esc(a.title)}</strong>
+              <div style="font-size:11.5px;color:var(--tl-muted);">${UI.esc(a.author_name)} • ${UI.esc(a.category)}</div>
+              <div style="display:flex;gap:6px;margin-top:6px;">
+                <button class="btn btn-primary btn-sm" onclick="TexlinkAPI.put('/api/v4/media/articles/${a.id}/moderate',{status:'published'}).then(()=>V4Shell.go('admin4'))">نشر</button>
+                <button class="btn btn-outline btn-sm" onclick="TexlinkAPI.put('/api/v4/media/articles/${a.id}/moderate',{status:'rejected'}).then(()=>V4Shell.go('admin4'))">رفض</button>
+              </div>
+            </div>
+          `).join('') || UI.emptyState('لا توجد مقالات بانتظار المراجعة')}
         </div>
         <div class="v4-card">
           <h3>الحملات الإعلانية (${ads.length}) • CTR: ${ov.ads_summary.ctr_pct}%</h3>
