@@ -11,9 +11,11 @@ from pydantic import BaseModel, Field
 from app.config import settings
 from app.database import get_db
 from app.models import ContactInquiryCreate, PublicServiceRequestCreate
-from app.routers.documents import _check_magic_bytes, _ensure_upload_dir
+from app.routers.documents import _check_magic_bytes
 from app.security import decode_access_token, extract_token
 from app.services.audit import log_audit, notify_user
+from app.services import storage as obj_storage
+from app.services.email_service import send_admin_order_alert
 
 router = APIRouter(prefix="/api/public", tags=["Institutional Public Portal"])
 
@@ -317,17 +319,17 @@ async def submit_guest_order_request(
 
         admins = db.execute("SELECT id FROM users WHERE platform_role = 'admin' AND is_active = 1 ORDER BY id ASC").fetchall()
         attachment_doc_id = None
-        stored_path: Path | None = None
+        stored_key: str | None = None
         if img_raw is not None:
             owner_id = client_user_id or (admins[0]["id"] if admins else None)
             if not owner_id:
                 raise HTTPException(status_code=400, detail="تعذر حفظ المرفق حالياً، يرجى الإرسال بدون صورة")
-            upload_dir = _ensure_upload_dir()
-            stored_name = f"{uuid.uuid4().hex}{img_ext}"
-            stored_path = (upload_dir / stored_name).resolve()
-            if upload_dir not in stored_path.parents:
-                raise HTTPException(status_code=400, detail="مسار تخزين غير صالح")
-            stored_path.write_bytes(img_raw)
+            stored_key = f"{uuid.uuid4().hex}{img_ext}"
+            real_ct = img_ct if img_ct.startswith("image/") else f"image/{img_ext.lstrip('.').replace('jpg','jpeg')}"
+            try:
+                obj_storage.put_object(stored_key, img_raw, real_ct)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail="تعذر حفظ صورة المرفق حالياً، يرجى المحاولة مجدداً") from exc
             dcur = db.execute(
                 """
                 INSERT INTO documents (
@@ -336,7 +338,7 @@ async def submit_guest_order_request(
                 )
                 VALUES (?, ?, 'order_request', NULL, ?, ?, ?, ?, 'admin_only', ?)
                 """,
-                (owner_id, client_org_id, img_orig, stored_name, img_ct if img_ct.startswith("image/") else f"image/{img_ext.lstrip('.').replace('jpg','jpeg')}", len(img_raw), hashlib.sha256(img_raw).hexdigest()),
+                (owner_id, client_org_id, img_orig, stored_key, real_ct, len(img_raw), hashlib.sha256(img_raw).hexdigest()),
             )
             attachment_doc_id = dcur.lastrowid
 
@@ -376,11 +378,8 @@ async def submit_guest_order_request(
                 ),
             )
         except Exception:
-            if stored_path and stored_path.is_file():
-                try:
-                    stored_path.unlink()
-                except OSError:
-                    pass
+            if stored_key:
+                obj_storage.delete_object(stored_key)
             raise
 
         req_id = cur.lastrowid
@@ -416,6 +415,12 @@ async def submit_guest_order_request(
             f"{req_number}:variant={clean_variant}:has_img={bool(attachment_doc_id)}",
             request.client.host if request.client else "",
         )
+
+    # Optional real admin email notification (never contains customer WhatsApp number)
+    import os as _os
+    alert_email = (_os.getenv("TEXLINK_ADMIN_ALERT_EMAIL") or "").strip()
+    if alert_email:
+        send_admin_order_alert(alert_email, req_number, ptype, quantity, ddate)
 
     return {
         "id": req_id,

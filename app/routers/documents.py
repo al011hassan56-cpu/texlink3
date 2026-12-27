@@ -9,11 +9,13 @@ import mimetypes
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
+from urllib.parse import quote
 from app.config import settings
 from app.database import get_db
 from app.security import get_current_user, is_admin_user, optional_current_user
 from app.services.audit import log_audit
+from app.services import storage as obj_storage
 
 router = APIRouter(prefix="/api/documents", tags=["Documents & Secure Uploads"])
 
@@ -79,12 +81,11 @@ async def upload_document(
     if not _check_magic_bytes(ext, raw):
         raise HTTPException(status_code=400, detail="محتوى الملف لا يطابق امتداده المعلن (فحص التوقيع الرقمي للملف)")
 
-    upload_dir = _ensure_upload_dir()
     stored_name = f"{uuid.uuid4().hex}{ext}"
-    dest = (upload_dir / stored_name).resolve()
-    if upload_dir not in dest.parents:
-        raise HTTPException(status_code=400, detail="مسار تخزين غير صالح")
-    dest.write_bytes(raw)
+    try:
+        storage_backend = obj_storage.put_object(stored_name, raw, content_type)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="تعذر حفظ الملف حالياً، يرجى المحاولة مجدداً") from exc
     sha256_hex = hashlib.sha256(raw).hexdigest()
 
     with get_db() as db:
@@ -185,9 +186,8 @@ def download_document(doc_id: int, user: dict | None = Depends(optional_current_
                 if not (same_owner or same_org or has_purchase or has_fin_access):
                     raise HTTPException(status_code=403, detail="غير مصرح لك بالوصول إلى هذا الملف")
 
-    upload_dir = _ensure_upload_dir()
-    file_path = (upload_dir / doc["stored_filename"]).resolve()
-    if upload_dir not in file_path.parents or not file_path.is_file():
+    raw = obj_storage.get_object_bytes(doc["stored_filename"])
+    if raw is None:
         raise HTTPException(status_code=404, detail="الملف الفعلي غير متوفر على الخادم")
 
     # Track real authorized download counts for digital pattern files
@@ -198,10 +198,16 @@ def download_document(doc_id: int, user: dict | None = Depends(optional_current_
                 (doc["entity_id"],),
             )
 
-    return FileResponse(
-        path=str(file_path),
+    disp = "attachment" if doc["visibility"] in ("private", "admin_only") else "inline"
+    safe_fn = quote(doc["original_filename"], safe="")
+    return Response(
+        content=raw,
         media_type=doc["mime_type"],
-        filename=doc["original_filename"],
+        headers={
+            "Content-Disposition": f"{disp}; filename*=UTF-8''{safe_fn}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store" if doc["visibility"] != "public" else "public, max-age=3600",
+        },
     )
 
 
@@ -216,11 +222,5 @@ def delete_document(doc_id: int, user: dict = Depends(get_current_user)):
         db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
         log_audit(db, user["id"], user.get("active_org_id"), "DOCUMENT_DELETED", doc["entity_type"], doc_id, doc["original_filename"])
 
-    upload_dir = _ensure_upload_dir()
-    file_path = (upload_dir / doc["stored_filename"]).resolve()
-    if upload_dir in file_path.parents and file_path.is_file():
-        try:
-            file_path.unlink()
-        except OSError:
-            pass
+    obj_storage.delete_object(doc["stored_filename"])
     return {"message": "تم حذف الملف بنجاح"}

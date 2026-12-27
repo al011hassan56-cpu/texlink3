@@ -14,8 +14,10 @@ from app.models import (
     SignUpRequest,
 )
 from app.security import create_access_token, get_current_user, hash_password, optional_current_user, verify_password
+import os
 from app.services.audit import log_audit, notify_user
 from app.services.common import is_expired
+from app.services.email_service import send_password_reset_email, send_verification_email
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -188,6 +190,9 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
             request.client.host if request.client else "",
         )
 
+    pub_base = (os.getenv("TEXLINK_PUBLIC_URL") or str(request.base_url)).rstrip("/")
+    email_res = send_verification_email(payload.email, payload.full_name.strip(), f"{pub_base}/#settings", v_token)
+
     token = create_access_token(user_id, "user", token_version=1)
     is_prod = settings.is_production
     response.set_cookie(
@@ -203,11 +208,35 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
         "token_type": "bearer",
         "user_id": user_id,
         "active_org_id": created_org_id,
+        "email_verification_sent": bool(email_res.get("sent")),
         "message": "تم تسجيل الحساب بنجاح",
     }
     if settings.DEBUG_RETURN_AUTH_TOKENS:
         resp["verification_token"] = v_token
     return resp
+
+
+@router.post("/resend-verification")
+def resend_verification(request: Request, user: dict = Depends(get_current_user)):
+    if user.get("is_verified"):
+        return {"message": "البريد الإلكتروني مفعّل بالفعل", "sent": False}
+    v_token = secrets.token_urlsafe(24)
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=48)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_db() as db:
+        db.execute(
+            "INSERT INTO email_verifications (user_id, token, expires_at) VALUES (?, ?, ?)",
+            (user["id"], v_token, expires_at),
+        )
+    pub_base = (os.getenv("TEXLINK_PUBLIC_URL") or str(request.base_url)).rstrip("/")
+    res = send_verification_email(user["email"], user["full_name"], f"{pub_base}/#settings", v_token)
+    out = {
+        "sent": bool(res.get("sent")),
+        "provider": res.get("provider", "unconfigured"),
+        "message": "تم إرسال رابط التفعيل إلى بريدك الإلكتروني" if res.get("sent") else "خدمة البريد الإلكتروني غير مفعلة حالياً على الخادم",
+    }
+    if settings.DEBUG_RETURN_AUTH_TOKENS:
+        out["verification_token"] = v_token
+    return out
 
 
 @router.post("/login")
@@ -353,7 +382,7 @@ def change_password(payload: _ChangePasswordRequest, response: Response, user: d
 
 
 @router.post("/password-reset/request")
-def request_password_reset(payload: PasswordResetRequest):
+def request_password_reset(payload: PasswordResetRequest, request: Request):
     email = payload.email.strip().lower()
     with get_db() as db:
         user = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
@@ -367,6 +396,8 @@ def request_password_reset(payload: PasswordResetRequest):
             (user["id"], r_token, expires_at),
         )
         log_audit(db, user["id"], None, "PASSWORD_RESET_REQUESTED", "user", user["id"])
+    pub_base = (os.getenv("TEXLINK_PUBLIC_URL") or str(request.base_url)).rstrip("/")
+    send_password_reset_email(email, r_token, pub_base)
     resp = {"message": "إذا كان البريد مسجلاً لدينا، تم إنشاء رمز استعادة كلمة المرور"}
     if settings.DEBUG_RETURN_AUTH_TOKENS:
         resp["reset_token"] = r_token

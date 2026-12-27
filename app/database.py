@@ -1,16 +1,46 @@
+import os
 import sqlite3
 from contextlib import contextmanager
 from typing import Generator
 from app.config import settings
 
 
-def get_connection(db_path: str | None = None) -> sqlite3.Connection:
+def is_postgres_configured() -> bool:
+    dsn = (os.getenv("DATABASE_URL") or "").strip().lower()
+    return dsn.startswith("postgres://") or dsn.startswith("postgresql://")
+
+
+def get_connection(db_path: str | None = None):
+    if db_path is None and is_postgres_configured():
+        from app.pg_adapter import get_pg_connection
+        return get_pg_connection((os.getenv("DATABASE_URL") or "").strip())
     path = db_path or settings.DB_PATH
     conn = sqlite3.connect(path, check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")
     return conn
+
+
+def check_db_health() -> dict:
+    """Real live DB ping returning safe non-secret health status."""
+    using_pg = is_postgres_configured()
+    db_path = str(settings.DB_PATH)
+    ephemeral = (not using_pg) and (db_path.startswith("/tmp") or os.getenv("VERCEL") == "1")
+    try:
+        with get_db() as db:
+            db.execute("SELECT 1").fetchone()
+        return {
+            "engine": "postgresql" if using_pg else "sqlite",
+            "connected": True,
+            "persistent": not ephemeral,
+        }
+    except Exception:
+        return {
+            "engine": "postgresql" if using_pg else "sqlite",
+            "connected": False,
+            "persistent": not ephemeral,
+        }
 
 
 @contextmanager

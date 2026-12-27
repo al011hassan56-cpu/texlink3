@@ -377,14 +377,25 @@ def sitemap_xml(request: Request):
 @app.get("/api/health")
 def health_check():
     import os
-    db_path = str(settings.DB_PATH)
+    from app.database import check_db_health
+    from app.services.storage import get_storage_status
+    from app.services.email_service import get_email_status
+
+    db_info = check_db_health()
+    storage_info = get_storage_status()
+    email_info = get_email_status()
+    overall = "ok" if db_info["connected"] else "degraded"
     return {
-        "status": "ok",
+        "status": overall,
         "app": "TEXLINK 4.0",
         "version": "4.0.0",
         "env": settings.ENV,
-        "db_ephemeral": db_path.startswith("/tmp") or os.getenv("VERCEL") == "1",
+        "database": db_info,
+        "db_ephemeral": not db_info["persistent"],
+        "storage": storage_info,
+        "email": email_info,
         "secret_key_persistent": bool(os.getenv("TEXLINK_SECRET_KEY")),
+        "debug_tokens_enabled": bool(settings.DEBUG_RETURN_AUTH_TOKENS),
         "madar_independent": True,
     }
 
