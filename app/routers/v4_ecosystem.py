@@ -93,6 +93,8 @@ def unified_directory(
                 WHERE u.is_active = 1 AND COALESCE(mp.visibility, 'public') != 'private'
             """
             params = []
+            if not user:
+                sql += " AND COALESCE(mp.visibility, 'public') = 'public'"
             if account_type:
                 sql += " AND u.account_type = ?"
                 params.append(account_type)
@@ -308,18 +310,24 @@ def get_group_detail(group_id: int, user: dict | None = Depends(optional_current
             ).fetchone()
             my_mem = dict(m) if m else None
         d["my_membership"] = my_mem
-        members = db.execute(
-            """
-            SELECT gm.role, gm.status, gm.joined_at, u.id, u.full_name, u.is_verified, u.account_type, mp.headline
-            FROM social_group_members gm
-            JOIN users u ON u.id = gm.user_id
-            LEFT JOIN member_profiles mp ON mp.user_id = u.id
-            WHERE gm.group_id = ? AND gm.status = 'active'
-            ORDER BY (gm.role = 'admin') DESC, gm.id ASC LIMIT 50
-            """,
-            (group_id,),
-        ).fetchall()
-        d["members"] = [dict(r) for r in members]
+        is_member = bool(my_mem and my_mem.get("status") == "active")
+        if g["privacy"] == "private" and not is_member and not is_admin_user(user):
+            d["members"] = []
+            d["members_restricted"] = True
+        else:
+            members = db.execute(
+                """
+                SELECT gm.role, gm.status, gm.joined_at, u.id, u.full_name, u.is_verified, u.account_type, mp.headline
+                FROM social_group_members gm
+                JOIN users u ON u.id = gm.user_id
+                LEFT JOIN member_profiles mp ON mp.user_id = u.id
+                WHERE gm.group_id = ? AND gm.status = 'active'
+                ORDER BY (gm.role = 'admin') DESC, gm.id ASC LIMIT 50
+                """,
+                (group_id,),
+            ).fetchall()
+            d["members"] = [dict(r) for r in members]
+            d["members_restricted"] = False
     return d
 
 
@@ -473,6 +481,11 @@ def create_article(payload: ArticleCreate, user: dict = Depends(get_current_user
 def toggle_article_bookmark(article_id: int, kind: Literal["like", "bookmark"] = Query(default="like"), user: dict = Depends(get_current_user)):
     is_like = 1 if kind == "like" else 0
     with get_db() as db:
+        art = db.execute("SELECT id, status, author_user_id FROM media_articles WHERE id = ?", (article_id,)).fetchone()
+        if not art:
+            raise HTTPException(status_code=404, detail="المقال غير موجود")
+        if art["status"] != "published" and art["author_user_id"] != user["id"] and not is_admin_user(user):
+            raise HTTPException(status_code=403, detail="المقال غير منشور بعد")
         existing = db.execute(
             "SELECT id FROM media_bookmarks WHERE user_id = ? AND article_id = ? AND is_like = ?",
             (user["id"], article_id, is_like),

@@ -359,6 +359,13 @@ window.V4Extra = {
             <button class="btn btn-primary btn-sm" type="submit">حفظ الإعدادات</button>
           </form>
           <hr style="margin:16px 0;border:0;border-top:1px solid var(--tx-border);" />
+          <h4 style="margin:0 0 8px;">تغيير كلمة المرور</h4>
+          <form id="v4-pw-change-form">
+            <div class="form-field"><label>كلمة المرور الحالية</label><input class="input" type="password" name="current_password" required /></div>
+            <div class="form-field"><label>كلمة المرور الجديدة (8+)</label><input class="input" type="password" name="new_password" minlength="8" required /></div>
+            <button class="btn btn-charcoal btn-sm" type="submit">تحديث كلمة المرور</button>
+          </form>
+          <hr style="margin:16px 0;border:0;border-top:1px solid var(--tx-border);" />
           <button class="btn btn-outline btn-sm" style="color:var(--tx-danger);border-color:#FCA5A5;" onclick="V4Extra.requestDeleteAccount()">طلب حذف الحساب</button>
         </div>
         <div class="v4-card">
@@ -375,6 +382,21 @@ window.V4Extra = {
       UI.toast('تم حفظ الإعدادات');
       V4Shell.go('settings');
     };
+    const pwForm = document.getElementById('v4-pw-change-form');
+    if (pwForm) {
+      pwForm.onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const fd = Object.fromEntries(new FormData(e.target).entries());
+          const res = await TexlinkAPI.post('/api/auth/change-password', fd);
+          if (res.access_token) TexlinkAPI.setToken(res.access_token);
+          e.target.reset();
+          UI.toast(res.message || 'تم تغيير كلمة المرور');
+        } catch (err) {
+          UI.toast(err.message, true);
+        }
+      };
+    }
   },
 
   requestDeleteAccount() {

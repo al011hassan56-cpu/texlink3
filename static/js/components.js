@@ -1,4 +1,4 @@
-// TEXLINK 3.0 Shared UI Components & Security Helpers
+// TEXLINK 4.0 Shared UI Components & Security Helpers
 window.UI = {
   esc(str) {
     if (str === null || str === undefined) return '';
@@ -8,6 +8,13 @@ window.UI = {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  },
+
+  safeUrl(url) {
+    const u = String(url || '').trim();
+    if (!u) return '';
+    if (u.startsWith('/') || u.startsWith('https://') || u.startsWith('http://')) return u;
+    return '';
   },
 
   fmtMoney(val) {

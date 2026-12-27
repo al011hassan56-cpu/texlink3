@@ -26,11 +26,13 @@ _load_dotenv(BASE_DIR / ".env")
 
 
 _IS_VERCEL = os.getenv("VERCEL") == "1"
+_IS_VERCEL_PROD = os.getenv("VERCEL_ENV", "").lower() == "production"
 _DEFAULT_DATA_DIR = Path("/tmp") if _IS_VERCEL else BASE_DIR
+_RAW_ENV = os.getenv("TEXLINK_ENV", "production" if _IS_VERCEL_PROD else "development").strip().lower()
 
 
 class Settings:
-    ENV: str = os.getenv("TEXLINK_ENV", "development")
+    ENV: str = _RAW_ENV
     DB_PATH: str = os.getenv("TEXLINK_DB_PATH", str(_DEFAULT_DATA_DIR / "texlink.db"))
     SECRET_KEY: str = os.getenv("TEXLINK_SECRET_KEY") or secrets.token_hex(32)
     TOKEN_EXPIRE_MINUTES: int = int(os.getenv("TEXLINK_TOKEN_EXPIRE_MINUTES", "1440"))
@@ -46,16 +48,23 @@ class Settings:
     ]
     ALLOWED_ORIGIN_REGEX: str = os.getenv("TEXLINK_ALLOWED_ORIGIN_REGEX", "").strip()
     ALLOW_HF_IFRAME: bool = os.getenv("TEXLINK_ALLOW_HF_IFRAME", "false").lower() == "true"
-    AUTO_SEED: bool = os.getenv("TEXLINK_AUTO_SEED", "true").lower() == "true"
+    AUTO_SEED: bool = (
+        False if _RAW_ENV == "production"
+        else os.getenv("TEXLINK_AUTO_SEED", "true").lower() == "true"
+    )
     UPLOAD_DIR: Path = Path(os.getenv("TEXLINK_UPLOAD_DIR", str(_DEFAULT_DATA_DIR / ("texlink_uploads" if _IS_VERCEL else "uploads"))))
     BACKUP_DIR: Path = Path(os.getenv("TEXLINK_BACKUP_DIR", str(_DEFAULT_DATA_DIR / ("texlink_backups" if _IS_VERCEL else "backups"))))
     MAX_UPLOAD_BYTES: int = int(os.getenv("TEXLINK_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
     DEBUG_RETURN_AUTH_TOKENS: bool = (
-        os.getenv("TEXLINK_DEBUG_RETURN_TOKENS", "false").lower() == "true"
-        or os.getenv("TEXLINK_ENV", "development").lower() != "production"
+        False if (_RAW_ENV == "production" or _IS_VERCEL or _IS_VERCEL_PROD)
+        else (os.getenv("TEXLINK_DEBUG_RETURN_TOKENS", "false").lower() == "true")
     )
     RATE_LIMIT_ENABLED: bool = os.getenv("TEXLINK_RATE_LIMIT_ENABLED", "true").lower() == "true"
     MASTER_ADMIN_EMAIL: str = os.getenv("TEXLINK_MASTER_ADMIN_EMAIL", "texlink108@gmail.com").strip().lower()
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENV.lower() == "production" or os.getenv("VERCEL_ENV", "").lower() == "production"
 
 
 settings = Settings()

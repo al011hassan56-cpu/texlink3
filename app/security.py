@@ -247,7 +247,7 @@ def require_active_org(user: dict[str, Any] = Depends(get_current_user)) -> dict
 
 
 def assert_org_role(user: dict[str, Any], org_id: int, allowed_roles: tuple[str, ...] = ("owner", "manager", "operator", "viewer")) -> str:
-    if user.get("platform_role") == "admin":
+    if is_admin_user(user):
         return "admin"
     for m in user.get("organizations", []):
         if m["org_id"] == org_id:

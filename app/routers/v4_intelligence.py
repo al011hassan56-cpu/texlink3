@@ -124,7 +124,7 @@ def ai_discover(
                        mp.headline, mp.skills, mp.company_name
                 FROM users u LEFT JOIN member_profiles mp ON mp.user_id = u.id
                 WHERE u.is_active = 1 AND COALESCE(mp.visibility, 'public') != 'private'
-                """
+                """ + ("" if user else " AND COALESCE(mp.visibility, 'public') = 'public'")
             ).fetchall():
                 sc, rs = _score_text(tokens, r["full_name"], f"{r['account_type']} {r['governorate']} {r['headline'] or ''} {r['skills'] or ''} {r['company_name'] or ''}", bool(r["is_verified"]))
                 if sc >= 18:

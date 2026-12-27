@@ -19,7 +19,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from app.database import get_db
-from app.security import get_current_user, is_admin_user, optional_current_user, require_admin
+from app.security import assert_org_role, get_current_user, is_admin_user, optional_current_user, require_admin
 from app.services.audit import log_audit, notify_org_members, notify_user
 
 router = APIRouter(prefix="/api/v4", tags=["TEXLINK 4.0 Master Modules"])
@@ -203,6 +203,12 @@ def create_poll_post(payload: PollCreate, user: dict = Depends(get_current_user)
         raise HTTPException(status_code=400, detail="يجب إدخال خيارين على الأقل للاستطلاع")
     with get_db() as db:
         post_id = payload.post_id
+        if post_id:
+            target_post = db.execute("SELECT id, author_user_id FROM community_posts WHERE id = ? AND status = 'published'", (post_id,)).fetchone()
+            if not target_post:
+                raise HTTPException(status_code=404, detail="المنشور غير موجود")
+            if target_post["author_user_id"] != user["id"] and not is_admin_user(user):
+                raise HTTPException(status_code=403, detail="غير مصرح بإضافة استطلاع إلى منشور مستخدم آخر")
         if not post_id:
             cur_p = db.execute(
                 """
@@ -425,11 +431,13 @@ def admin_set_user_status(target_user_id: int, payload: UserStatusUpdate, admin:
     if target_user_id == admin["id"] and not payload.is_active:
         raise HTTPException(status_code=400, detail="لا يمكنك تعطيل حسابك الإداري النشط")
     with get_db() as db:
-        u = db.execute("SELECT id, email FROM users WHERE id = ?", (target_user_id,)).fetchone()
+        u = db.execute("SELECT id, email, platform_role, account_type FROM users WHERE id = ?", (target_user_id,)).fetchone()
         if not u:
             raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+        if not payload.is_active and (u["platform_role"] == "admin" or u["account_type"] == "super_admin"):
+            raise HTTPException(status_code=403, detail="لا يمكن تعطيل حساب مدير عبر هذه الواجهة")
         db.execute(
-            "UPDATE users SET is_active = ?, token_version = token_version + 1, updated_at = datetime('now') WHERE id = ?",
+            "UPDATE users SET is_active = ?, token_version = COALESCE(token_version, 1) + 1, updated_at = datetime('now') WHERE id = ?",
             (1 if payload.is_active else 0, target_user_id),
         )
         log_audit(db, admin["id"], admin.get("active_org_id"), "USER_STATUS_CHANGED", "user", target_user_id, f"active={payload.is_active} {payload.reason}")
@@ -587,6 +595,7 @@ def create_service_v4(payload: ServiceCreateV4, user: dict = Depends(get_current
     org_id = user.get("active_org_id")
     if not org_id:
         raise HTTPException(status_code=400, detail="يجب أن تكون مرتبطاً بشركة أو منشأة لإضافة خدمة")
+    assert_org_role(user, org_id, ("owner", "manager", "operator"))
     with get_db() as db:
         cur = db.execute(
             """
@@ -609,8 +618,9 @@ def unified_search(
     out: dict[str, list] = {}
     with get_db() as db:
         if type in ("all", "people"):
+            vis_filter = "" if user else " AND COALESCE(mp.visibility,'public') = 'public'"
             out["people"] = [dict(r) for r in db.execute(
-                "SELECT u.id, u.full_name, u.is_verified, u.governorate, mp.headline, mp.skills FROM users u LEFT JOIN member_profiles mp ON mp.user_id = u.id WHERE u.is_active = 1 AND COALESCE(mp.visibility,'public') != 'private' AND (u.full_name LIKE ? OR COALESCE(mp.headline,'') LIKE ? OR COALESCE(mp.skills,'') LIKE ?) LIMIT 15",
+                f"SELECT u.id, u.full_name, u.is_verified, u.governorate, mp.headline, mp.skills FROM users u LEFT JOIN member_profiles mp ON mp.user_id = u.id WHERE u.is_active = 1 AND COALESCE(mp.visibility,'public') != 'private'{vis_filter} AND (u.full_name LIKE ? OR COALESCE(mp.headline,'') LIKE ? OR COALESCE(mp.skills,'') LIKE ?) LIMIT 15",
                 (like, like, like),
             ).fetchall()]
         if type in ("all", "companies"):
