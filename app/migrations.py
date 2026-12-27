@@ -1215,6 +1215,222 @@ def _mig_010_texlink4_master(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
 
 
+def _add_col_if_missing(conn: sqlite3.Connection, table: str, column: str, col_ddl: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_ddl}")
+
+
+def _mig_011_texlink4_growth_engine(conn: sqlite3.Connection) -> None:
+    """TEXLINK 4.0 Community Seeding, Real Acquisition, Referral & Growth Engine (Strictly Ethical)."""
+    _add_col_if_missing(
+        conn, "users", "identity_type",
+        "TEXT NOT NULL DEFAULT 'real_user' CHECK(identity_type IN ('real_user', 'official_editorial', 'community_manager', 'test_account'))",
+    )
+    _add_col_if_missing(conn, "users", "acquisition_source", "TEXT DEFAULT 'organic'")
+    _add_col_if_missing(conn, "users", "campaign_code", "TEXT DEFAULT ''")
+    _add_col_if_missing(conn, "users", "referred_by_user_id", "INTEGER REFERENCES users(id) ON DELETE SET NULL")
+
+    _add_col_if_missing(conn, "community_posts", "is_official", "INTEGER NOT NULL DEFAULT 0")
+    _add_col_if_missing(conn, "community_posts", "campaign_code", "TEXT DEFAULT ''")
+    _add_col_if_missing(conn, "community_posts", "editorial_type", "TEXT DEFAULT ''")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_campaigns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL UNIQUE,
+            audience_slug TEXT NOT NULL,
+            name TEXT NOT NULL,
+            target_role TEXT NOT NULL DEFAULT 'regular_user',
+            channel TEXT NOT NULL DEFAULT 'organic',
+            value_prop_ar TEXT DEFAULT '',
+            value_prop_en TEXT DEFAULT '',
+            first_action_prompt TEXT DEFAULT '',
+            recommended_group_cat TEXT DEFAULT '',
+            followup_message TEXT DEFAULT '',
+            budget_egp REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('draft', 'active', 'paused', 'completed')),
+            starts_at TEXT DEFAULT '',
+            ends_at TEXT DEFAULT '',
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_invitations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL UNIQUE,
+            inviter_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            invite_type TEXT NOT NULL DEFAULT 'personal' CHECK(invite_type IN ('personal', 'company', 'team', 'campaign')),
+            campaign_code TEXT DEFAULT '',
+            label TEXT DEFAULT '',
+            max_uses INTEGER NOT NULL DEFAULT 100,
+            uses_count INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            expires_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_referral_attributions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invitation_id INTEGER REFERENCES growth_invitations(id) ON DELETE SET NULL,
+            referral_code TEXT NOT NULL,
+            inviter_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            invited_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+            org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            campaign_code TEXT DEFAULT '',
+            signup_ip_hash TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending_verification' CHECK(status IN ('pending_verification', 'verified', 'rejected_abuse')),
+            abuse_reason TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            verified_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_scheduled_posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            author_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            author_org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+            editorial_type TEXT NOT NULL DEFAULT 'discussion' CHECK(editorial_type IN (
+                'discussion', 'education', 'company_intro', 'question', 'market_observation',
+                'interview', 'product_discovery', 'poll', 'announcement', 'challenge', 'founder_update'
+            )),
+            category TEXT NOT NULL DEFAULT 'discussion',
+            target_audience TEXT DEFAULT 'all',
+            title TEXT DEFAULT '',
+            content TEXT NOT NULL,
+            poll_options_json TEXT DEFAULT '[]',
+            tags TEXT DEFAULT '',
+            media_url TEXT DEFAULT '',
+            campaign_code TEXT DEFAULT '',
+            group_id INTEGER REFERENCES social_groups(id) ON DELETE SET NULL,
+            is_official INTEGER NOT NULL DEFAULT 1,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'scheduled', 'published', 'cancelled')),
+            scheduled_for TEXT,
+            published_post_id INTEGER REFERENCES community_posts(id) ON DELETE SET NULL,
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            published_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_content_calendar (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            day_number INTEGER NOT NULL DEFAULT 1,
+            week_number INTEGER NOT NULL DEFAULT 1,
+            pillar TEXT NOT NULL CHECK(pillar IN (
+                'industry_education', 'market_intelligence', 'community_discussions',
+                'business_discovery', 'product_education'
+            )),
+            platform TEXT NOT NULL DEFAULT 'TEXLINK',
+            target_audience TEXT DEFAULT 'all',
+            hook TEXT NOT NULL,
+            caption TEXT NOT NULL,
+            creative_direction TEXT DEFAULT '',
+            cta TEXT DEFAULT '',
+            hashtags TEXT DEFAULT '',
+            destination_link TEXT DEFAULT '/',
+            campaign_code TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned', 'ready', 'published', 'skipped')),
+            scheduled_date TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_expert_outreach (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contact_name TEXT NOT NULL,
+            role_title TEXT DEFAULT '',
+            org_name TEXT DEFAULT '',
+            segment TEXT DEFAULT 'factory',
+            channel TEXT DEFAULT 'linkedin',
+            contact_ref TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'identified' CHECK(status IN ('identified', 'contacted', 'interested', 'joined', 'declined', 'active_contributor')),
+            owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            notes TEXT DEFAULT '',
+            next_followup_date TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_experiments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            hypothesis TEXT NOT NULL,
+            target_segment TEXT DEFAULT 'all',
+            channel TEXT DEFAULT 'organic',
+            expected_outcome TEXT DEFAULT '',
+            budget_egp REAL NOT NULL DEFAULT 0,
+            duration_days INTEGER NOT NULL DEFAULT 14,
+            primary_kpi TEXT NOT NULL DEFAULT 'verified_registrations',
+            baseline_value TEXT DEFAULT '',
+            actual_result TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned', 'running', 'completed', 'stopped')),
+            decision TEXT NOT NULL DEFAULT 'pending' CHECK(decision IN ('pending', 'scale', 'iterate', 'kill')),
+            campaign_code TEXT DEFAULT '',
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS growth_discussion_insights (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            post_id INTEGER NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+            summary_text TEXT NOT NULL,
+            is_highlighted INTEGER NOT NULL DEFAULT 1,
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_growth_inv_user ON growth_invitations(inviter_user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_growth_inv_code ON growth_invitations(code)",
+        "CREATE INDEX IF NOT EXISTS idx_growth_ref_inviter ON growth_referral_attributions(inviter_user_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_growth_ref_campaign ON growth_referral_attributions(campaign_code)",
+        "CREATE INDEX IF NOT EXISTS idx_growth_sched_status ON growth_scheduled_posts(status, scheduled_for)",
+        "CREATE INDEX IF NOT EXISTS idx_growth_cal_week ON growth_content_calendar(week_number, day_number)",
+        "CREATE INDEX IF NOT EXISTS idx_growth_exp_status ON growth_experiments(status)",
+        "CREATE INDEX IF NOT EXISTS idx_users_campaign ON users(campaign_code)",
+        "CREATE INDEX IF NOT EXISTS idx_users_acq_src ON users(acquisition_source)",
+    ):
+        conn.execute(stmt)
+
+
+def _mig_012_conversion_order_fields(conn: sqlite3.Connection) -> None:
+    """Non-destructive conversion, A/B testing & UTM attribution fields on service_requests."""
+    _add_col_if_missing(conn, "service_requests", "attachment_doc_id", "INTEGER REFERENCES documents(id) ON DELETE SET NULL")
+    _add_col_if_missing(conn, "service_requests", "ab_variant", "TEXT DEFAULT ''")
+    _add_col_if_missing(conn, "service_requests", "utm_source", "TEXT DEFAULT ''")
+    _add_col_if_missing(conn, "service_requests", "utm_campaign", "TEXT DEFAULT ''")
+    _add_col_if_missing(conn, "service_requests", "utm_content", "TEXT DEFAULT ''")
+    _add_col_if_missing(conn, "service_requests", "visitor_id", "TEXT DEFAULT ''")
+    _add_col_if_missing(conn, "service_requests", "idempotency_key", "TEXT DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_srv_req_ab ON service_requests(ab_variant, business_unit, status)")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_srv_req_idem ON service_requests(idempotency_key) WHERE idempotency_key != ''")
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("001", "add_user_token_version", _mig_001_user_token_version),
     ("002", "add_fk_and_query_indexes", _mig_002_fk_and_query_indexes),
@@ -1226,6 +1442,8 @@ MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("008", "add_master_control_center", _mig_008_master_control_center),
     ("009", "add_texlink4_platform", _mig_009_texlink4_platform),
     ("010", "add_texlink4_master", _mig_010_texlink4_master),
+    ("011", "add_texlink4_growth_engine", _mig_011_texlink4_growth_engine),
+    ("012", "add_conversion_order_fields", _mig_012_conversion_order_fields),
 ]
 
 

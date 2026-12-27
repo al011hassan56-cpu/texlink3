@@ -1,3 +1,5 @@
+import hashlib
+import json
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -38,10 +40,34 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
             else payload.org_type if payload.org_type in ("factory", "supplier", "wholesaler", "retailer", "service_provider")
             else "regular_user"
         )
+        acq_source = (payload.acquisition_source or "organic").strip()[:80]
+        camp_code = (payload.campaign_code or "").strip()[:60]
+        ref_code = (payload.referral_code or "").strip().upper()[:40]
+        ip_raw = request.client.host if request.client else ""
+        ip_hash = hashlib.sha256(f"{settings.SECRET_KEY}:{ip_raw}".encode("utf-8")).hexdigest()[:24] if ip_raw else ""
+
+        inv_row = None
+        referred_by_uid = None
+        if ref_code:
+            inv_row = db.execute(
+                "SELECT * FROM growth_invitations WHERE upper(code) = ? AND is_active = 1",
+                (ref_code,),
+            ).fetchone()
+            if inv_row and not (inv_row["expires_at"] and is_expired(inv_row["expires_at"])):
+                if int(inv_row["uses_count"]) < int(inv_row["max_uses"]):
+                    referred_by_uid = inv_row["inviter_user_id"]
+                    if not camp_code and inv_row["campaign_code"]:
+                        camp_code = inv_row["campaign_code"]
+                    if acq_source == "organic":
+                        acq_source = "referral"
+
         cur = db.execute(
             """
-            INSERT INTO users (full_name, email, phone, password_hash, platform_role, account_type, governorate, is_verified)
-            VALUES (?, ?, ?, ?, 'user', ?, ?, 0)
+            INSERT INTO users (
+                full_name, email, phone, password_hash, platform_role, account_type,
+                governorate, is_verified, identity_type, acquisition_source, campaign_code, referred_by_user_id
+            )
+            VALUES (?, ?, ?, ?, 'user', ?, ?, 0, 'real_user', ?, ?, ?)
             """,
             (
                 payload.full_name.strip(),
@@ -50,9 +76,59 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
                 pw_hash,
                 derived_account_type,
                 payload.governorate or "القاهرة",
+                acq_source,
+                camp_code,
+                referred_by_uid,
             ),
         )
         user_id = cur.lastrowid
+
+        # Record referral attribution with anti-abuse protections (no self-referral, burst cap per IP hash)
+        if inv_row and referred_by_uid and referred_by_uid != user_id:
+            recent_same_ip = 0
+            if ip_hash:
+                recent_same_ip = int(
+                    db.execute(
+                        """
+                        SELECT COUNT(*) AS c FROM growth_referral_attributions
+                        WHERE referral_code = ? AND signup_ip_hash = ? AND created_at >= datetime('now', '-1 day')
+                        """,
+                        (inv_row["code"], ip_hash),
+                    ).fetchone()["c"]
+                )
+            attr_status = "rejected_abuse" if recent_same_ip >= 5 else "pending_verification"
+            abuse_reason = "ip_burst_limit_exceeded" if recent_same_ip >= 5 else ""
+            db.execute(
+                """
+                INSERT OR IGNORE INTO growth_referral_attributions (
+                    invitation_id, referral_code, inviter_user_id, invited_user_id,
+                    org_id, campaign_code, signup_ip_hash, status, abuse_reason
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    inv_row["id"],
+                    inv_row["code"],
+                    referred_by_uid,
+                    user_id,
+                    inv_row["org_id"],
+                    camp_code,
+                    ip_hash,
+                    attr_status,
+                    abuse_reason,
+                ),
+            )
+            if attr_status != "rejected_abuse":
+                db.execute(
+                    "UPDATE growth_invitations SET uses_count = uses_count + 1 WHERE id = ?",
+                    (inv_row["id"],),
+                )
+
+        # Record real analytics event for DAU/WAU/MAU & acquisition funnels
+        db.execute(
+            "INSERT INTO analytics_events (user_id, event_name, entity_type, entity_id, meta_json) VALUES (?, 'user_signup', 'user', ?, ?)",
+            (user_id, user_id, json.dumps({"source": acq_source, "campaign": camp_code}, ensure_ascii=False)),
+        )
 
         # Email verification token
         v_token = secrets.token_urlsafe(24)
@@ -96,8 +172,8 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
             db,
             user_id,
             "system",
-            "مرحباً بك في TEXLINK 3.0",
-            "تم إنشاء حسابك بنجاح. يمكنك تفعيل البريد الإلكتروني وإدارة منشأتك من لوحة التحكم.",
+            "مرحباً بك في TEXLINK 4.0",
+            "تم إنشاء حسابك بنجاح. يمكنك إكمال ملفك المهني، تفعيل البريد الإلكتروني، والبدء في التواصل مع مصانع وموردي الصناعة.",
             org_id=created_org_id,
             link_target="#profile",
         )
@@ -113,7 +189,7 @@ def signup(payload: SignUpRequest, request: Request, response: Response):
         )
 
     token = create_access_token(user_id, "user", token_version=1)
-    is_prod = settings.ENV.lower() == "production"
+    is_prod = settings.is_production
     response.set_cookie(
         "texlink_token",
         token,
@@ -164,7 +240,7 @@ def login(payload: LoginRequest, request: Request, response: Response):
         tv = int(row["token_version"]) if "token_version" in row.keys() else 1
 
     token = create_access_token(user_id, platform_role, token_version=tv)
-    is_prod = settings.ENV.lower() == "production"
+    is_prod = settings.is_production
     response.set_cookie(
         "texlink_token",
         token,
@@ -214,11 +290,14 @@ def update_profile(payload: ProfileUpdateRequest, user: dict = Depends(get_curre
 
 
 @router.post("/verify-email")
-def verify_email(token: str):
+def verify_email(token: str | None = None, payload: dict | None = None):
+    raw_token = (token or ((payload or {}).get("token") if isinstance(payload, dict) else "") or "").strip()
+    if not raw_token:
+        raise HTTPException(status_code=400, detail="رمز التحقق مطلوب")
     with get_db() as db:
         row = db.execute(
             "SELECT * FROM email_verifications WHERE token = ? AND used_at IS NULL",
-            (token,),
+            (raw_token,),
         ).fetchone()
         if not row:
             raise HTTPException(status_code=400, detail="رمز التحقق غير صالح أو مستخدم مسبقاً")
@@ -226,8 +305,51 @@ def verify_email(token: str):
             raise HTTPException(status_code=400, detail="انتهت صلاحية رمز التحقق، يرجى طلب رمز جديد")
         db.execute("UPDATE users SET is_verified = 1, updated_at = datetime('now') WHERE id = ?", (row["user_id"],))
         db.execute("UPDATE email_verifications SET used_at = datetime('now') WHERE id = ?", (row["id"],))
+        # Promote any pending referral attribution for this newly verified user
+        db.execute(
+            """
+            UPDATE growth_referral_attributions
+            SET status = 'verified', verified_at = datetime('now')
+            WHERE invited_user_id = ? AND status = 'pending_verification'
+            """,
+            (row["user_id"],),
+        )
         log_audit(db, row["user_id"], None, "EMAIL_VERIFIED", "user", row["user_id"])
     return {"message": "تم تفعيل البريد الإلكتروني بنجاح"}
+
+
+from pydantic import BaseModel as _BaseModel, Field as _Field
+
+
+class _ChangePasswordRequest(_BaseModel):
+    current_password: str = _Field(..., min_length=1)
+    new_password: str = _Field(..., min_length=8, max_length=128)
+
+
+@router.post("/change-password")
+def change_password(payload: _ChangePasswordRequest, response: Response, user: dict = Depends(get_current_user)):
+    if payload.current_password == payload.new_password:
+        raise HTTPException(status_code=400, detail="يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية")
+    with get_db() as db:
+        row = db.execute("SELECT id, password_hash, platform_role, COALESCE(token_version, 1) AS tv FROM users WHERE id = ?", (user["id"],)).fetchone()
+        if not row or not verify_password(payload.current_password, row["password_hash"]):
+            raise HTTPException(status_code=400, detail="كلمة المرور الحالية غير صحيحة")
+        new_tv = int(row["tv"]) + 1
+        db.execute(
+            "UPDATE users SET password_hash = ?, token_version = ?, updated_at = datetime('now') WHERE id = ?",
+            (hash_password(payload.new_password), new_tv, user["id"]),
+        )
+        log_audit(db, user["id"], user.get("active_org_id"), "PASSWORD_CHANGED", "user", user["id"])
+    new_token = create_access_token(user["id"], row["platform_role"], token_version=new_tv)
+    response.set_cookie(
+        "texlink_token",
+        new_token,
+        httponly=True,
+        secure=settings.is_production,
+        samesite="lax",
+        max_age=settings.TOKEN_EXPIRE_MINUTES * 60,
+    )
+    return {"message": "تم تغيير كلمة المرور بنجاح وتحديث الجلسة", "access_token": new_token}
 
 
 @router.post("/password-reset/request")

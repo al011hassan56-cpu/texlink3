@@ -26,6 +26,9 @@ class SignUpRequest(BaseModel):
     org_name: Optional[str] = Field(default=None, max_length=160)
     org_type: Optional[Literal["buyer", "supplier", "factory", "brand", "wholesaler", "retailer", "carrier", "service_provider"]] = None
     governorate: Optional[str] = Field(default="القاهرة", max_length=60)
+    referral_code: Optional[str] = Field(default=None, max_length=40)
+    campaign_code: Optional[str] = Field(default=None, max_length=60)
+    acquisition_source: Optional[str] = Field(default="organic", max_length=80)
 
     @field_validator("email")
     @classmethod
