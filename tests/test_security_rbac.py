@@ -9,17 +9,21 @@ os.environ["TEXLINK_DB_PATH"] = _tmp.name
 os.environ["TEXLINK_AUTO_SEED"] = "true"
 os.environ["TEXLINK_DEMO_PASSWORD"] = "TestOnlyPass!2026"
 
+from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
 
 class TestSecurityAndRBAC(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._orig_debug_tokens = settings.DEBUG_RETURN_AUTH_TOKENS
+        settings.DEBUG_RETURN_AUTH_TOKENS = True
         cls.client = TestClient(app)
         cls.client.__enter__()
 
     @classmethod
     def tearDownClass(cls):
+        settings.DEBUG_RETURN_AUTH_TOKENS = cls._orig_debug_tokens
         cls.client.__exit__(None, None, None)
         if os.path.exists(_tmp.name):
             os.unlink(_tmp.name)

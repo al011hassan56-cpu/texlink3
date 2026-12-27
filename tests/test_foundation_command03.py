@@ -41,8 +41,10 @@ class TestFoundationCommand03(unittest.TestCase):
         cls._orig_db = settings.DB_PATH
         cls._orig_up = settings.UPLOAD_DIR
         cls._orig_rl = settings.RATE_LIMIT_ENABLED
+        cls._orig_dt = settings.DEBUG_RETURN_AUTH_TOKENS
         settings.DB_PATH = _tmp_db.name
         settings.UPLOAD_DIR = Path(_tmp_uploads)
+        settings.DEBUG_RETURN_AUTH_TOKENS = True
         settings.RATE_LIMIT_ENABLED = False
         init_db(_tmp_db.name)
         from scripts.seed_demo import seed_if_empty
@@ -56,6 +58,7 @@ class TestFoundationCommand03(unittest.TestCase):
         settings.DB_PATH = cls._orig_db
         settings.UPLOAD_DIR = cls._orig_up
         settings.RATE_LIMIT_ENABLED = cls._orig_rl
+        settings.DEBUG_RETURN_AUTH_TOKENS = cls._orig_dt
         if os.path.exists(_tmp_db.name):
             os.unlink(_tmp_db.name)
         shutil.rmtree(_tmp_uploads, ignore_errors=True)
