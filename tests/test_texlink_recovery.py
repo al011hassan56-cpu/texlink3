@@ -40,7 +40,7 @@ class TestTexlinkRecovery(unittest.TestCase):
             self.assertIn('<footer class="v4-footer"', html, f"missing footer on {path}")
             self.assertIn('<noscript>', html, f"missing noscript on {path}")
             self.assertNotIn("maximum-scale=1.0", html)
-            self.assertIn('/static/js/v4_shell.js?v=4.9" defer', html)
+            self.assertIn('/static/js/v4_shell.js?v=5.0" defer', html)
 
         # Distinct titles for key public routes
         self.assertIn("الدليل الصناعي", self.client.get("/directory").text)
@@ -70,11 +70,11 @@ class TestTexlinkRecovery(unittest.TestCase):
 
         sw = self.client.get("/sw.js")
         self.assertEqual(sw.status_code, 200)
-        self.assertIn("v=4.9", sw.text)
+        self.assertIn("v=5.0", sw.text)
         self.assertIn("/api/", sw.text)
 
     def test_03_caching_gzip_and_security_preserved(self):
-        css = self.client.get("/static/css/v4.css?v=4.9", headers={"Accept-Encoding": "gzip"})
+        css = self.client.get("/static/css/v4.css?v=5.0", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(css.status_code, 200)
         self.assertIn("immutable", css.headers.get("cache-control", ""))
         self.assertIn("max-age=31536000", css.headers.get("cache-control", ""))

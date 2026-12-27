@@ -25,6 +25,7 @@ from app.routers import (
     demand_pool,
     digital,
     documents,
+    enterprise_admin,
     finance,
     financing,
     institutional,
@@ -293,6 +294,7 @@ app.include_router(notifications.router)
 app.include_router(admin.router)
 app.include_router(admin_ext.router)
 app.include_router(admin_bi.router)
+app.include_router(enterprise_admin.router)
 app.include_router(texlink2.router)
 app.include_router(master_control.router)
 app.include_router(v4_social.router)
@@ -389,8 +391,8 @@ def serve_favicon():
 def pwa_service_worker():
     from fastapi.responses import PlainTextResponse
     js = """// TEXLINK Safe Static-Only Service Worker (never caches private API/auth responses)
-const CACHE = 'texlink-v4-static-9';
-const ASSETS = ['/static/css/texlink.css?v=4.9', '/static/css/v4.css?v=4.9', '/favicon.svg'];
+const CACHE = 'texlink-v4-static-10';
+const ASSETS = ['/static/css/texlink.css?v=5.0', '/static/css/v4.css?v=5.0', '/favicon.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
   self.skipWaiting();

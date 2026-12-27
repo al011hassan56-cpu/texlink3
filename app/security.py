@@ -182,6 +182,32 @@ def optional_current_user(request: Request) -> dict[str, Any] | None:
         return None
 
 
+ADMIN_ROLE_CODES = (
+    "super_admin",
+    "admin",
+    "content_manager",
+    "verification_manager",
+    "marketplace_manager",
+    "support_manager",
+    "analyst",
+)
+
+
+def is_super_admin_user(user: dict[str, Any] | None) -> bool:
+    if not user:
+        return False
+    acct = user.get("account_type") or ""
+    if acct == "super_admin":
+        return True
+    return user.get("platform_role") == "admin" and acct in ("", "regular_user")
+
+
+def is_any_admin_role(user: dict[str, Any] | None) -> bool:
+    if not user:
+        return False
+    return is_admin_user(user) or (user.get("account_type") or "") in ADMIN_ROLE_CODES
+
+
 def require_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     if user.get("platform_role") != "admin" and user.get("account_type") not in ("super_admin", "admin"):
         raise HTTPException(
@@ -192,12 +218,31 @@ def require_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str,
 
 
 def require_super_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    if user.get("platform_role") != "admin" and user.get("account_type") != "super_admin":
+    if not is_super_admin_user(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="صلاحيات المدير الأعلى (Super Admin) مطلوبة لهذا الإجراء",
         )
     return user
+
+
+def require_admin_perm(permission_code: str):
+    """Strict server-side RBAC dependency for the Enterprise Admin Control Center."""
+    def _dep(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        if is_super_admin_user(user):
+            return user
+        if not is_any_admin_role(user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="غير مصرح لك بالوصول إلى لوحة إدارة TEXLINK",
+            )
+        if permission_code not in (user.get("permissions") or []):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"دورك الإداري لا يملك الصلاحية المطلوبة: {permission_code}",
+            )
+        return user
+    return _dep
 
 
 def is_master_admin(user: dict[str, Any] | None) -> bool:

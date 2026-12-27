@@ -1431,6 +1431,83 @@ def _mig_012_conversion_order_fields(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_srv_req_idem ON service_requests(idempotency_key) WHERE idempotency_key != ''")
 
 
+def _mig_013_enterprise_admin_rbac(conn: sqlite3.Connection) -> None:
+    """Enterprise Admin Control Center RBAC roles, granular permissions, and default non-secret settings."""
+    ent_roles = [
+        ("content_manager", "مدير المحتوى والمجتمع", "إدارة المنشورات والتعليقات والمجتمعات والمقالات والفعاليات والبلاغات"),
+        ("verification_manager", "مدير التوثيق", "مراجعة وتوثيق حسابات الأفراد والمصانع والموردين والمنشآت"),
+        ("marketplace_manager", "مدير السوق والطلبات", "إدارة المنتجات والخدمات والطلبات التجارية وطلبات التصنيع وفرص التعاون"),
+        ("support_manager", "مدير الدعم والشكاوى", "إدارة البلاغات والاستفسارات ومتابعة المستخدمين غير الإداريين"),
+        ("analyst", "محلل بيانات (قراءة فقط)", "عرض لوحة المؤشرات والتقارير وتصدير CSV دون صلاحية تعديل"),
+    ]
+    for code, name_ar, desc in ent_roles:
+        conn.execute(
+            "INSERT OR IGNORE INTO roles (code, name_ar, description, is_system) VALUES (?, ?, ?, 1)",
+            (code, name_ar, desc),
+        )
+
+    ent_perms = [
+        ("ent.overview", "enterprise", "عرض لوحة المؤشرات المركزية"),
+        ("ent.users.view", "enterprise", "عرض وبحث المستخدمين"),
+        ("ent.users.manage", "enterprise", "تعديل وتفعيل وتعليق المستخدمين"),
+        ("ent.orgs.view", "enterprise", "عرض المصانع والموردين والمنشآت"),
+        ("ent.orgs.manage", "enterprise", "توثيق وإدارة المصانع والموردين"),
+        ("ent.marketplace.view", "enterprise", "عرض المنتجات والخدمات والطلبات"),
+        ("ent.marketplace.manage", "enterprise", "إدارة السوق وتحديث حالات الطلبات"),
+        ("ent.content.view", "enterprise", "عرض المحتوى والمجتمع والفعاليات"),
+        ("ent.content.manage", "enterprise", "إدارة وتنقيح وتثبيت المحتوى والبلاغات"),
+        ("ent.opportunities.view", "enterprise", "عرض فرص التعاون والاستفسارات"),
+        ("ent.opportunities.manage", "enterprise", "تحديث حالة فرص التعاون والاستفسارات"),
+        ("ent.admins.manage", "enterprise", "إنشاء وتعديل المديرين وتوزيع الصلاحيات"),
+        ("ent.audit.view", "enterprise", "عرض سجل العمليات الإدارية والأمنية"),
+        ("ent.settings.manage", "enterprise", "تعديل إعدادات المنصة"),
+        ("ent.notifications.view", "enterprise", "عرض مركز إشعارات الإدارة"),
+        ("ent.analytics.view", "enterprise", "عرض التقارير والتحليلات"),
+        ("ent.analytics.export", "enterprise", "تصدير التقارير إلى CSV"),
+    ]
+    for code, module, name_ar in ent_perms:
+        conn.execute(
+            "INSERT OR IGNORE INTO permissions (code, module, name_ar) VALUES (?, ?, ?)",
+            (code, module, name_ar),
+        )
+
+    all_ent = [p[0] for p in ent_perms]
+    grants = {
+        "super_admin": all_ent,
+        "admin": [p for p in all_ent if p not in ("ent.admins.manage", "ent.settings.manage")],
+        "content_manager": ["ent.overview", "ent.content.view", "ent.content.manage", "ent.notifications.view", "ent.analytics.view"],
+        "verification_manager": ["ent.overview", "ent.users.view", "ent.orgs.view", "ent.orgs.manage", "ent.notifications.view", "ent.analytics.view"],
+        "marketplace_manager": ["ent.overview", "ent.orgs.view", "ent.marketplace.view", "ent.marketplace.manage", "ent.opportunities.view", "ent.opportunities.manage", "ent.notifications.view", "ent.analytics.view"],
+        "support_manager": ["ent.overview", "ent.users.view", "ent.users.manage", "ent.content.view", "ent.content.manage", "ent.opportunities.view", "ent.opportunities.manage", "ent.notifications.view", "ent.audit.view"],
+        "analyst": ["ent.overview", "ent.users.view", "ent.orgs.view", "ent.marketplace.view", "ent.content.view", "ent.opportunities.view", "ent.analytics.view", "ent.analytics.export", "ent.audit.view"],
+    }
+    for rcode, pcodes in grants.items():
+        for pcode in pcodes:
+            conn.execute(
+                "INSERT OR IGNORE INTO role_permissions (role_code, permission_code) VALUES (?, ?)",
+                (rcode, pcode),
+            )
+
+    default_ent_settings = [
+        ("platform_name", "TEXLINK", "اسم المنصة"),
+        ("platform_logo_url", "/favicon.svg", "رابط شعار المنصة"),
+        ("contact_email", "support@texlink.eg", "البريد الرسمي للتواصل"),
+        ("contact_phone", "", "رقم التواصل الرسمي"),
+        ("registration_open", "true", "فتح التسجيل العام للمستخدمين الجدد"),
+        ("require_email_verification", "false", "اشتراط تفعيل البريد قبل النشر"),
+        ("content_moderation_mode", "post_publish", "سياسة مراجعة المحتوى (pre_publish / post_publish)"),
+        ("privacy_default_profile", "public", "الخصوصية الافتراضية للملفات الشخصية"),
+        ("security_max_login_attempts", "15", "الحد الأقصى لمحاولات تسجيل الدخول في الدقيقة"),
+        ("notifications_admin_alerts", "true", "تفعيل تنبيهات الإدارة الفورية"),
+        ("verification_auto_badge_org", "false", "منح شارة التوثيق تلقائياً للمنشآت (غير موصى به)"),
+    ]
+    for key, val, label in default_ent_settings:
+        conn.execute(
+            "INSERT OR IGNORE INTO system_settings (key, value, label_ar) VALUES (?, ?, ?)",
+            (key, val, label),
+        )
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("001", "add_user_token_version", _mig_001_user_token_version),
     ("002", "add_fk_and_query_indexes", _mig_002_fk_and_query_indexes),
@@ -1444,6 +1521,7 @@ MIGRATIONS: list[tuple[str, str, Callable[[sqlite3.Connection], None]]] = [
     ("010", "add_texlink4_master", _mig_010_texlink4_master),
     ("011", "add_texlink4_growth_engine", _mig_011_texlink4_growth_engine),
     ("012", "add_conversion_order_fields", _mig_012_conversion_order_fields),
+    ("013", "add_enterprise_admin_rbac", _mig_013_enterprise_admin_rbac),
 ]
 
 

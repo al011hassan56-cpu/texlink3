@@ -23,8 +23,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
-  <link rel="stylesheet" href="/static/css/texlink.css?v=4.9" />
-  <link rel="stylesheet" href="/static/css/v4.css?v=4.9" />
+  <link rel="stylesheet" href="/static/css/texlink.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/v4.css?v=5.0" />
 </head>
 <body data-app-theme="light">
   <a href="#main-content" class="skip-link">تخطي إلى المحتوى الرئيسي</a>
@@ -147,21 +147,21 @@
   <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
   <div id="modal-root"></div>
 
-  <script src="/static/js/api.js?v=4.9" defer></script>
-  <script src="/static/js/components.js?v=4.9" defer></script>
-  <script src="/static/js/v4_social.js?v=4.9" defer></script>
-  <script src="/static/js/v4_modules.js?v=4.9" defer></script>
-  <script src="/static/js/v4_extra.js?v=4.9" defer></script>
-  <script src="/static/js/v4_growth.js?v=4.9" defer></script>
-  <script src="/static/js/v4_conversion.js?v=4.9" defer></script>
-  <script src="/static/js/v4_shell.js?v=4.9" defer></script>
+  <script src="/static/js/api.js?v=5.0" defer></script>
+  <script src="/static/js/components.js?v=5.0" defer></script>
+  <script src="/static/js/v4_social.js?v=5.0" defer></script>
+  <script src="/static/js/v4_modules.js?v=5.0" defer></script>
+  <script src="/static/js/v4_enterprise_admin.js?v=5.0" defer></script>
+  <script src="/static/js/v4_extra.js?v=5.0" defer></script>
+  <script src="/static/js/v4_growth.js?v=5.0" defer></script>
+  <script src="/static/js/v4_conversion.js?v=5.0" defer></script>
+  <script src="/static/js/v4_shell.js?v=5.0" defer></script>
   <script>
     window.App = window.App || {
       user: null,
       async loadUser() {
-        if (!TexlinkAPI.getToken()) { this.user = null; return null; }
         try { this.user = await TexlinkAPI.get('/api/auth/me'); }
-        catch (_) { TexlinkAPI.setToken(''); this.user = null; }
+        catch (_) { this.user = null; }
         return this.user;
       },
       async logout() {
