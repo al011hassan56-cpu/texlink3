@@ -208,7 +208,26 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
                     )
                 data_lines.append("")
 
-    # Export non-auto indexes
+    # Export non-auto indexes AND inline UNIQUE constraints (SQLite stores them with sql IS NULL, origin='u')
+    unique_constraints_exported = 0
+    for table in ordered_tables:
+        cols = cur.execute(f"PRAGMA table_info({pg_quote_ident(table)})").fetchall()
+        pk_cols_set = [c["name"] for c in sorted(cols, key=lambda x: x["pk"]) if c["pk"] > 0]
+        idx_list = cur.execute(f"PRAGMA index_list({pg_quote_ident(table)})").fetchall()
+        for il in idx_list:
+            # origin == 'u' means inline UNIQUE constraint; skip 'pk' (handled by PRIMARY KEY) and 'c' (explicit CREATE INDEX below)
+            if il["origin"] != "u" or not il["unique"]:
+                continue
+            ucols = [r[2] for r in cur.execute(f"PRAGMA index_info({pg_quote_ident(il['name'])})").fetchall() if r[2]]
+            if not ucols or ucols == pk_cols_set:
+                continue
+            uq_name = f"uq_{table}_{'_'.join(ucols)}"[:63]
+            uq_cols_sql = ", ".join(pg_quote_ident(c) for c in ucols)
+            schema_lines.append(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {pg_quote_ident(uq_name)} ON {pg_quote_ident(table)} ({uq_cols_sql});"
+            )
+            unique_constraints_exported += 1
+
     indexes = cur.execute(
         "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name"
     ).fetchall()
@@ -245,6 +264,7 @@ def export_sqlite(db_path: str, out_dir: str, include_data: bool = True) -> dict
     conn.close()
     return {
         "tables": len(tables),
+        "unique_indexes": unique_constraints_exported,
         "indexes": len(indexes),
         "foreign_keys": total_fks,
         "rows_exported": total_rows,
@@ -264,8 +284,8 @@ def main():
 
     result = export_sqlite(args.db, args.out, include_data=not args.schema_only)
     print(
-        f"Export complete: tables={result['tables']}, indexes={result['indexes']}, "
-        f"fks={result['foreign_keys']}, rows={result['rows_exported']}"
+        f"Export complete: tables={result['tables']}, unique_indexes={result['unique_indexes']}, "
+        f"indexes={result['indexes']}, fks={result['foreign_keys']}, rows={result['rows_exported']}"
     )
     print(f"  1. Schema:      {result['schema_file']}")
     if result["data_file"]:
