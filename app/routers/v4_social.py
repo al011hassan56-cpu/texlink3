@@ -214,7 +214,25 @@ def update_my_profile(payload: ProfileUpdate, user: dict = Depends(get_current_u
         return _build_profile(db, user["id"], user["id"])
 
 
-def _build_profile(db, target_user_id: int, viewer_id: int | None) -> dict:
+def _is_blocked(db, uid_a: int, uid_b: int) -> bool:
+    return bool(
+        db.execute(
+            "SELECT 1 FROM user_blocks WHERE (blocker_user_id = ? AND blocked_user_id = ?) OR (blocker_user_id = ? AND blocked_user_id = ?)",
+            (uid_a, uid_b, uid_b, uid_a),
+        ).fetchone()
+    )
+
+
+def _is_connected(db, uid_a: int, uid_b: int) -> bool:
+    return bool(
+        db.execute(
+            "SELECT 1 FROM user_connections WHERE status = 'accepted' AND ((requester_id = ? AND recipient_id = ?) OR (requester_id = ? AND recipient_id = ?))",
+            (uid_a, uid_b, uid_b, uid_a),
+        ).fetchone()
+    )
+
+
+def _build_profile(db, target_user_id: int, viewer_id: int | None, is_viewer_admin: bool = False) -> dict:
     row = db.execute(
         """
         SELECT u.id, u.full_name, u.account_type, u.platform_role, u.is_verified, u.is_active,
@@ -230,6 +248,14 @@ def _build_profile(db, target_user_id: int, viewer_id: int | None) -> dict:
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="الملف الشخصي غير موجود")
+    vis = row["visibility"] or "public"
+    if not is_viewer_admin and viewer_id != target_user_id:
+        if vis == "private":
+            raise HTTPException(status_code=403, detail="هذا الملف الشخصي خاص")
+        if vis == "authenticated" and viewer_id is None:
+            raise HTTPException(status_code=401, detail="يرجى تسجيل الدخول لعرض هذا الملف الشخصي")
+        if viewer_id is not None and _is_blocked(db, viewer_id, target_user_id):
+            raise HTTPException(status_code=403, detail="لا يمكن عرض هذا الملف الشخصي")
     d = dict(row)
     try:
         d["experience"] = json.loads(d.pop("experience_json") or "[]")
@@ -298,6 +324,8 @@ def list_professionals(
         WHERE u.is_active = 1 AND COALESCE(mp.visibility, 'public') != 'private'
     """
     params: list = []
+    if not user:
+        sql += " AND COALESCE(mp.visibility, 'public') = 'public'"
     if q and q.strip():
         like = f"%{q.strip()}%"
         sql += " AND (u.full_name LIKE ? OR COALESCE(mp.headline,'') LIKE ? OR COALESCE(mp.job_title,'') LIKE ? OR COALESCE(mp.skills,'') LIKE ? OR COALESCE(mp.company_name,'') LIKE ?)"
@@ -338,7 +366,7 @@ def list_professionals(
 @router.get("/profiles/{user_id}")
 def get_public_profile(user_id: int, user: dict | None = Depends(optional_current_user)):
     with get_db() as db:
-        return _build_profile(db, user_id, user["id"] if user else None)
+        return _build_profile(db, user_id, user["id"] if user else None, is_admin_user(user))
 
 
 # ---------- 2. Rich Social Feed ----------
@@ -373,6 +401,7 @@ def _hydrate_posts(db, rows, viewer_id: int | None) -> list[dict]:
 @router.get("/social/feed")
 def get_social_feed(
     mode: Literal["for_you", "following", "latest", "trending", "saved", "mine"] = Query(default="for_you"),
+    feed_filter: Literal["all", "orders", "factories", "materials"] | None = Query(default=None),
     post_type: str | None = Query(default=None),
     group_id: int | None = Query(default=None),
     author_id: int | None = Query(default=None),
@@ -383,9 +412,10 @@ def get_social_feed(
 ):
     sql = """
         SELECT p.*, u.full_name AS author_name, u.account_type AS author_role,
+               u.platform_role AS author_platform_role,
                u.is_verified AS author_verified, u.avatar_url AS author_avatar,
                mp.headline AS author_headline,
-               o.name AS author_org_name, o.verification_status AS org_verified,
+               o.name AS author_org_name, o.org_type AS author_org_type, o.verification_status AS org_verified,
                g.name AS group_name,
                op.content AS orig_content, op.title AS orig_title, ou.full_name AS orig_author_name
         FROM community_posts p
@@ -399,57 +429,102 @@ def get_social_feed(
     """
     params: list = []
     viewer_id = user["id"] if user else None
-
-    if group_id is not None:
-        sql += " AND p.group_id = ?"
-        params.append(group_id)
-    if author_id is not None:
-        sql += " AND p.author_user_id = ?"
-        params.append(author_id)
-    if post_type:
-        sql += " AND (p.post_type = ? OR p.category = ?)"
-        params.extend([post_type, post_type])
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        sql += " AND (p.title LIKE ? OR p.content LIKE ? OR p.tags LIKE ?)"
-        params.extend([like, like, like])
-
-    if mode == "saved":
-        if not viewer_id:
-            return {"items": [], "total": 0}
-        sql += " AND p.id IN (SELECT post_id FROM saved_posts WHERE user_id = ?)"
-        params.append(viewer_id)
-    elif mode == "mine":
-        if not viewer_id:
-            return {"items": [], "total": 0}
-        sql += " AND p.author_user_id = ?"
-        params.append(viewer_id)
-    elif mode == "following" and viewer_id:
-        sql += """ AND (
-            p.author_user_id = ?
-            OR p.author_user_id IN (SELECT target_id FROM follows WHERE follower_user_id = ? AND target_type = 'user')
-            OR p.author_org_id IN (SELECT target_id FROM follows WHERE follower_user_id = ? AND target_type = 'org')
-            OR p.author_user_id IN (
-                SELECT CASE WHEN requester_id = ? THEN recipient_id ELSE requester_id END
-                FROM user_connections WHERE status = 'accepted' AND (requester_id = ? OR recipient_id = ?)
-            )
-        )"""
-        params.extend([viewer_id, viewer_id, viewer_id, viewer_id, viewer_id, viewer_id])
-
-    if mode == "trending":
-        sql += " ORDER BY (p.reactions_count * 2 + p.comments_count * 3 + p.shares_count * 4) DESC, p.id DESC"
-    elif mode == "for_you":
-        sql += " ORDER BY p.is_pinned DESC, (u.is_verified * 5 + p.reactions_count * 2 + p.comments_count * 3) DESC, p.id DESC"
-    else:
-        sql += " ORDER BY p.is_pinned DESC, p.id DESC"
-
-    sql += " LIMIT ? OFFSET ?"
-    params.extend([limit, offset])
+    viewer_is_admin = is_admin_user(user)
 
     with get_db() as db:
+        if group_id is not None:
+            grp_row = db.execute("SELECT id, privacy FROM social_groups WHERE id = ? AND is_active = 1", (group_id,)).fetchone()
+            if not grp_row:
+                raise HTTPException(status_code=404, detail="المجموعة غير موجودة")
+            if grp_row["privacy"] == "private" and not viewer_is_admin:
+                if not viewer_id:
+                    raise HTTPException(status_code=403, detail="هذه المجموعة خاصة، يرجى تسجيل الدخول والانضمام أولاً")
+                gm = db.execute(
+                    "SELECT status FROM social_group_members WHERE group_id = ? AND user_id = ?",
+                    (group_id, viewer_id),
+                ).fetchone()
+                if not gm or gm["status"] != "active":
+                    raise HTTPException(status_code=403, detail="هذه المجموعة خاصة ومقصورة على أعضائها")
+            sql += " AND p.group_id = ?"
+            params.append(group_id)
+        if author_id is not None:
+            sql += " AND p.author_user_id = ?"
+            params.append(author_id)
+        if post_type:
+            sql += " AND (p.post_type = ? OR p.category = ?)"
+            params.extend([post_type, post_type])
+        if feed_filter == "orders":
+            sql += " AND (p.post_type = 'rfq' OR p.category = 'rfq' OR p.tags LIKE '%طلب%' OR p.tags LIKE '%تشغيل%')"
+        elif feed_filter == "factories":
+            sql += " AND (o.org_type = 'factory' OR p.tags LIKE '%مصنع%' OR p.tags LIKE '%تصنيع%')"
+        elif feed_filter == "materials":
+            sql += " AND (o.org_type = 'supplier' OR p.tags LIKE '%قماش%' OR p.tags LIKE '%أقمشة%' OR p.tags LIKE '%خامات%' OR p.tags LIKE '%ميلتون%' OR p.tags LIKE '%غزل%')"
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            sql += " AND (p.title LIKE ? OR p.content LIKE ? OR p.tags LIKE ?)"
+            params.extend([like, like, like])
+
+        # Enforce block list (both directions)
+        if viewer_id and not viewer_is_admin:
+            sql += """ AND p.author_user_id NOT IN (
+                SELECT blocked_user_id FROM user_blocks WHERE blocker_user_id = ?
+                UNION
+                SELECT blocker_user_id FROM user_blocks WHERE blocked_user_id = ?
+            )"""
+            params.extend([viewer_id, viewer_id])
+
+        # Enforce post visibility & private group isolation
+        if not viewer_is_admin:
+            if viewer_id:
+                sql += """ AND (
+                    (COALESCE(p.visibility, 'public') = 'public' AND (p.group_id IS NULL OR COALESCE(g.privacy, 'public') = 'public' OR EXISTS (SELECT 1 FROM social_group_members gm WHERE gm.group_id = p.group_id AND gm.user_id = ? AND gm.status = 'active')))
+                    OR p.author_user_id = ?
+                    OR (p.visibility = 'connections' AND EXISTS (
+                        SELECT 1 FROM user_connections uc WHERE uc.status = 'accepted' AND ((uc.requester_id = ? AND uc.recipient_id = p.author_user_id) OR (uc.recipient_id = ? AND uc.requester_id = p.author_user_id))
+                    ))
+                    OR (p.visibility = 'group' AND p.group_id IS NOT NULL AND (COALESCE(g.privacy, 'public') = 'public' OR EXISTS (SELECT 1 FROM social_group_members gm WHERE gm.group_id = p.group_id AND gm.user_id = ? AND gm.status = 'active')))
+                )"""
+                params.extend([viewer_id, viewer_id, viewer_id, viewer_id, viewer_id])
+            else:
+                sql += " AND COALESCE(p.visibility, 'public') = 'public' AND (p.group_id IS NULL OR COALESCE(g.privacy, 'public') = 'public')"
+
+        if mode == "saved":
+            if not viewer_id:
+                return {"items": [], "count": 0, "has_more": False}
+            sql += " AND p.id IN (SELECT post_id FROM saved_posts WHERE user_id = ?)"
+            params.append(viewer_id)
+        elif mode == "mine":
+            if not viewer_id:
+                return {"items": [], "count": 0, "has_more": False}
+            sql += " AND p.author_user_id = ?"
+            params.append(viewer_id)
+        elif mode == "following" and viewer_id:
+            sql += """ AND (
+                p.author_user_id = ?
+                OR p.author_user_id IN (SELECT target_id FROM follows WHERE follower_user_id = ? AND target_type = 'user')
+                OR p.author_org_id IN (SELECT target_id FROM follows WHERE follower_user_id = ? AND target_type = 'org')
+                OR p.author_user_id IN (
+                    SELECT CASE WHEN requester_id = ? THEN recipient_id ELSE requester_id END
+                    FROM user_connections WHERE status = 'accepted' AND (requester_id = ? OR recipient_id = ?)
+                )
+            )"""
+            params.extend([viewer_id, viewer_id, viewer_id, viewer_id, viewer_id, viewer_id])
+
+        if mode == "trending":
+            sql += " ORDER BY (p.reactions_count * 2 + p.comments_count * 3 + p.shares_count * 4) DESC, p.id DESC"
+        elif mode == "for_you":
+            sql += " ORDER BY p.is_pinned DESC, (u.is_verified * 5 + p.reactions_count * 2 + p.comments_count * 3) DESC, p.id DESC"
+        else:
+            sql += " ORDER BY p.is_pinned DESC, p.id DESC"
+
+        sql += " LIMIT ? OFFSET ?"
+        params.extend([limit + 1, offset])
+
         rows = db.execute(sql, params).fetchall()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
         items = _hydrate_posts(db, rows, viewer_id)
-    return {"items": items, "count": len(items)}
+    return {"items": items, "count": len(items), "has_more": has_more, "next_offset": offset + len(items)}
 
 
 @router.post("/social/posts", status_code=status.HTTP_201_CREATED)
@@ -645,9 +720,18 @@ def list_post_comments(post_id: int):
 @router.post("/social/posts/{post_id}/comments", status_code=status.HTTP_201_CREATED)
 def add_post_comment(post_id: int, payload: SocialCommentCreate, user: dict = Depends(get_current_user)):
     with get_db() as db:
-        post = db.execute("SELECT id, author_user_id FROM community_posts WHERE id = ? AND status = 'published'", (post_id,)).fetchone()
+        post = db.execute("SELECT id, author_user_id, group_id FROM community_posts WHERE id = ? AND status = 'published'", (post_id,)).fetchone()
         if not post:
             raise HTTPException(status_code=404, detail="المنشور غير موجود")
+        if not is_admin_user(user) and post["author_user_id"] != user["id"]:
+            if _is_blocked(db, user["id"], post["author_user_id"]):
+                raise HTTPException(status_code=403, detail="غير مصرح لك بالتعليق على هذا المنشور")
+            if post["group_id"]:
+                grp = db.execute("SELECT privacy FROM social_groups WHERE id = ?", (post["group_id"],)).fetchone()
+                if grp and grp["privacy"] == "private":
+                    gm = db.execute("SELECT status FROM social_group_members WHERE group_id = ? AND user_id = ?", (post["group_id"], user["id"])).fetchone()
+                    if not gm or gm["status"] != "active":
+                        raise HTTPException(status_code=403, detail="يجب الانضمام للمجموعة الخاصة أولاً للتعليق")
         cur = db.execute(
             """
             INSERT INTO community_comments (post_id, author_user_id, parent_comment_id, content, status)
@@ -754,6 +838,8 @@ def send_connection_request(payload: ConnectionRequestInput, user: dict = Depend
         target = db.execute("SELECT id, full_name FROM users WHERE id = ? AND is_active = 1", (payload.recipient_id,)).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+        if not is_admin_user(user) and _is_blocked(db, user["id"], payload.recipient_id):
+            raise HTTPException(status_code=403, detail="لا يمكن إرسال طلب تواصل بسبب إعدادات الحظر")
         existing = db.execute(
             """
             SELECT id, status FROM user_connections
@@ -889,6 +975,12 @@ def start_conversation(payload: ConversationStartInput, user: dict = Depends(get
         target = db.execute("SELECT id, full_name FROM users WHERE id = ? AND is_active = 1", (payload.recipient_id,)).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+        if not is_admin_user(user):
+            if _is_blocked(db, user["id"], payload.recipient_id):
+                raise HTTPException(status_code=403, detail="لا يمكن مراسلة هذا المستخدم بسبب إعدادات الحظر")
+            pref = db.execute("SELECT allow_dm_from FROM user_preferences WHERE user_id = ?", (payload.recipient_id,)).fetchone()
+            if pref and pref["allow_dm_from"] == "connections" and not _is_connected(db, user["id"], payload.recipient_id):
+                raise HTTPException(status_code=403, detail="هذا المستخدم يقبل الرسائل من الاتصالات المهنية فقط")
         conv = db.execute("SELECT * FROM dm_conversations WHERE user_a_id = ? AND user_b_id = ?", (ua, ub)).fetchone()
         if not conv:
             cur = db.execute("INSERT INTO dm_conversations (user_a_id, user_b_id) VALUES (?, ?)", (ua, ub))
@@ -916,6 +1008,7 @@ def get_conversation_messages(conv_id: int, user: dict = Depends(get_current_use
         conv = db.execute("SELECT * FROM dm_conversations WHERE id = ?", (conv_id,)).fetchone()
         if not conv or uid not in (conv["user_a_id"], conv["user_b_id"]):
             raise HTTPException(status_code=404, detail="المحادثة غير موجودة أو غير مصرح بالوصول")
+        peer_id = conv["user_b_id"] if conv["user_a_id"] == uid else conv["user_a_id"]
         db.execute(
             "UPDATE dm_messages SET is_read = 1, read_at = datetime('now') WHERE conversation_id = ? AND sender_user_id != ? AND is_read = 0",
             (conv_id, uid),
@@ -943,6 +1036,9 @@ def send_conversation_message(conv_id: int, payload: MessageSendInput, user: dic
         conv = db.execute("SELECT * FROM dm_conversations WHERE id = ?", (conv_id,)).fetchone()
         if not conv or uid not in (conv["user_a_id"], conv["user_b_id"]):
             raise HTTPException(status_code=404, detail="المحادثة غير موجودة أو غير مصرح بالوصول")
+        peer_id = conv["user_b_id"] if conv["user_a_id"] == uid else conv["user_a_id"]
+        if not is_admin_user(user) and _is_blocked(db, uid, peer_id):
+            raise HTTPException(status_code=403, detail="لا يمكن إرسال رسائل في هذه المحادثة بسبب الحظر")
         if payload.attachment_doc_id:
             doc = db.execute("SELECT owner_user_id FROM documents WHERE id = ?", (payload.attachment_doc_id,)).fetchone()
             if not doc or (doc["owner_user_id"] != uid and not is_admin_user(user)):
