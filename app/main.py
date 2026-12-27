@@ -38,6 +38,7 @@ from app.routers import (
     public,
     texlink2,
     v4_ecosystem,
+    v4_growth,
     v4_intelligence,
     v4_master,
     v4_social,
@@ -102,7 +103,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-_is_prod = settings.ENV.lower() == "production"
+_is_prod = settings.is_production
 _exact_origins: list[str] = []
 _wildcard_regex_parts: list[str] = []
 for _o in settings.ALLOWED_ORIGINS:
@@ -137,6 +138,8 @@ _RATE_RULES: dict[str, tuple[int, int]] = {
     "/api/auth/signup": (15, 300),
     "/api/auth/password-reset/request": (10, 300),
     "/api/public/service-requests": (15, 300),
+    "/api/public/order-requests": (10, 300),
+    "/api/public/analytics/event": (60, 60),
     "/api/public/contact": (15, 300),
 }
 
@@ -172,6 +175,9 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
     else:
         response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.path.startswith("/static/") and response.status_code == 200:
+        response.headers.setdefault("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
     if _is_prod:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -231,6 +237,7 @@ app.include_router(v4_social.router)
 app.include_router(v4_ecosystem.router)
 app.include_router(v4_intelligence.router)
 app.include_router(v4_master.router)
+app.include_router(v4_growth.router)
 
 
 @app.get("/manifest.webmanifest")
@@ -287,23 +294,11 @@ def robots_txt():
 
 @app.get("/sitemap.xml")
 def sitemap_xml(request: Request):
+    from html import escape as xml_escape
     from fastapi.responses import Response
     base = str(request.base_url).rstrip("/")
-    urls = [f"{base}/", f"{base}/#directory", f"{base}/#market", f"{base}/#media", f"{base}/#academy", f"{base}/#events", f"{base}/#groups"]
-    try:
-        from app.database import get_db
-        with get_db() as db:
-            for r in db.execute("SELECT id FROM organizations WHERE is_active = 1 LIMIT 50").fetchall():
-                urls.append(f"{base}/#company/{r['id']}")
-            for r in db.execute("SELECT id FROM media_articles WHERE status = 'published' LIMIT 50").fetchall():
-                urls.append(f"{base}/#media/{r['id']}")
-            for r in db.execute("SELECT id FROM academy_courses WHERE status = 'published' LIMIT 50").fetchall():
-                urls.append(f"{base}/#academy/{r['id']}")
-            for r in db.execute("SELECT id FROM events WHERE status = 'published' LIMIT 50").fetchall():
-                urls.append(f"{base}/#events/{r['id']}")
-    except Exception:
-        pass
-    xml_items = "".join(f"<url><loc>{u}</loc></url>" for u in urls)
+    urls = [f"{base}/"]
+    xml_items = "".join(f"<url><loc>{xml_escape(u, quote=True)}</loc></url>" for u in urls)
     xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{xml_items}</urlset>'
     return Response(content=xml, media_type="application/xml")
 

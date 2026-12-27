@@ -1,12 +1,55 @@
+import hashlib
+import json
+import re
 import secrets
+import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, Query, Request, status
+from pathlib import Path
+from typing import Literal
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
+from pydantic import BaseModel, Field
+from app.config import settings
 from app.database import get_db
 from app.models import ContactInquiryCreate, PublicServiceRequestCreate
+from app.routers.documents import _check_magic_bytes, _ensure_upload_dir
 from app.security import decode_access_token, extract_token
 from app.services.audit import log_audit, notify_user
 
 router = APIRouter(prefix="/api/public", tags=["Institutional Public Portal"])
+
+_ORDER_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_MAX_ORDER_IMAGE_BYTES = 5 * 1024 * 1024
+_EG_PHONE_RE = re.compile(r"^(?:\+?20)?(01[0125]\d{8})$")
+_EG_PHONE_NO_ZERO_RE = re.compile(r"^\+?20(1[0125]\d{8})$")
+_PII_PATTERN = re.compile(r"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(?:\+?20|0)1[0125]\d{8})")
+
+
+def _normalize_eg_whatsapp(raw: str) -> str | None:
+    cleaned = re.sub(r"[\s\-()]+", "", (raw or "").strip())
+    m = _EG_PHONE_RE.match(cleaned)
+    if m:
+        return f"+2{m.group(1)}"
+    m2 = _EG_PHONE_NO_ZERO_RE.match(cleaned)
+    if m2:
+        return f"+20{m2.group(1)}"
+    return None
+
+
+def _sanitize_meta_str(val: str, max_len: int = 80) -> str:
+    s = (val or "").strip()[:max_len]
+    if _PII_PATTERN.search(s):
+        return ""
+    return s
+
+
+class PublicAnalyticsEvent(BaseModel):
+    event_name: Literal["page_view", "cta_click", "form_start", "form_submit"]
+    variant: Literal["A", "B", ""] = ""
+    utm_source: str = Field(default="", max_length=80)
+    utm_campaign: str = Field(default="", max_length=80)
+    utm_content: str = Field(default="", max_length=80)
+    visitor_id: str = Field(default="", max_length=80)
+    dedupe_key: str = Field(default="", max_length=80)
 
 BUSINESS_UNITS = [
     {
@@ -177,6 +220,247 @@ def submit_public_service_request(payload: PublicServiceRequestCreate, request: 
         "status": "submitted",
         "message": f"تم استلام طلب الخدمة برقم مرجعي ({req_number}) بنجاح، وسيتم مراجعته من فريق TEXLINK.",
     }
+
+
+@router.post("/order-requests", status_code=status.HTTP_201_CREATED)
+async def submit_guest_order_request(
+    request: Request,
+    product_type: str = Form(...),
+    quantity: float = Form(...),
+    delivery_date: str = Form(...),
+    whatsapp_number: str = Form(...),
+    notes: str = Form(""),
+    website: str = Form(""),  # Honeypot anti-spam field
+    idempotency_key: str = Form(""),
+    ab_variant: str = Form(""),
+    utm_source: str = Form(""),
+    utm_campaign: str = Form(""),
+    utm_content: str = Form(""),
+    visitor_id: str = Form(""),
+    attachment: UploadFile | None = File(None),
+):
+    # Honeypot spam rejection (do not reveal mechanism details)
+    if (website or "").strip():
+        raise HTTPException(status_code=400, detail="تعذر إرسال الطلب، يرجى التحقق من البيانات والمحاولة مجدداً")
+
+    ptype = product_type.strip()
+    if len(ptype) < 2 or len(ptype) > 160:
+        raise HTTPException(status_code=422, detail="يرجى إدخال نوع القطعة بشكل واضح (حرفان إلى 160 حرفاً)")
+    if quantity <= 0 or quantity > 10_000_000:
+        raise HTTPException(status_code=422, detail="يرجى إدخال كمية صالحة أكبر من صفر")
+    ddate = delivery_date.strip()
+    if len(ddate) < 6 or len(ddate) > 40:
+        raise HTTPException(status_code=422, detail="يرجى تحديد ميعاد التسليم المطلوب")
+    norm_phone = _normalize_eg_whatsapp(whatsapp_number)
+    if not norm_phone:
+        raise HTTPException(status_code=422, detail="يرجى إدخال رقم واتساب مصري صحيح (مثال: 01012345678)")
+    clean_notes = notes.strip()[:2000]
+    clean_variant = ab_variant.strip().upper()
+    if clean_variant not in ("A", "B"):
+        clean_variant = ""
+    idem = idempotency_key.strip()[:80]
+    src = _sanitize_meta_str(utm_source)
+    camp = _sanitize_meta_str(utm_campaign)
+    cont = _sanitize_meta_str(utm_content)
+    vid = _sanitize_meta_str(visitor_id)
+
+    client_user_id = None
+    token = extract_token(request)
+    if token:
+        try:
+            client_user_id = int(decode_access_token(token)["sub"])
+        except Exception:
+            client_user_id = None
+
+    # Validate optional image attachment before opening DB transaction
+    img_raw: bytes | None = None
+    img_ext = ""
+    img_orig = ""
+    img_ct = ""
+    if attachment and attachment.filename:
+        img_orig = (attachment.filename or "ref").replace("\\", "/").split("/")[-1][:160]
+        img_ext = Path(img_orig).suffix.lower()
+        if img_ext not in _ORDER_IMAGE_EXTS:
+            raise HTTPException(status_code=400, detail="يُسمح فقط برفع صور بصيغة PNG أو JPG أو JPEG أو WEBP")
+        img_ct = (attachment.content_type or "application/octet-stream").lower()
+        if img_ct not in ("image/png", "image/jpeg", "image/webp", "application/octet-stream"):
+            raise HTTPException(status_code=400, detail="نوع محتوى الصورة غير مسموح به")
+        img_raw = await attachment.read()
+        if not img_raw:
+            raise HTTPException(status_code=400, detail="ملف الصورة فارغ")
+        if len(img_raw) > _MAX_ORDER_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="حجم الصورة يتجاوز الحد الأقصى (5 ميجابايت)")
+        if not _check_magic_bytes(img_ext, img_raw):
+            raise HTTPException(status_code=400, detail="محتوى الصورة لا يطابق صيغتها")
+
+    with get_db() as db:
+        # Idempotency check prevents duplicate orders on double-submit/retry
+        if idem:
+            dup = db.execute(
+                "SELECT id, request_number, status FROM service_requests WHERE idempotency_key = ?",
+                (idem,),
+            ).fetchone()
+            if dup:
+                return {
+                    "id": dup["id"],
+                    "request_number": dup["request_number"],
+                    "status": dup["status"],
+                    "duplicate": True,
+                    "message": "تم استلام طلبك بالفعل بنجاح.",
+                }
+
+        client_org_id = None
+        if client_user_id:
+            u = db.execute("SELECT active_org_id FROM users WHERE id = ?", (client_user_id,)).fetchone()
+            if u:
+                client_org_id = u["active_org_id"]
+
+        admins = db.execute("SELECT id FROM users WHERE platform_role = 'admin' AND is_active = 1 ORDER BY id ASC").fetchall()
+        attachment_doc_id = None
+        stored_path: Path | None = None
+        if img_raw is not None:
+            owner_id = client_user_id or (admins[0]["id"] if admins else None)
+            if not owner_id:
+                raise HTTPException(status_code=400, detail="تعذر حفظ المرفق حالياً، يرجى الإرسال بدون صورة")
+            upload_dir = _ensure_upload_dir()
+            stored_name = f"{uuid.uuid4().hex}{img_ext}"
+            stored_path = (upload_dir / stored_name).resolve()
+            if upload_dir not in stored_path.parents:
+                raise HTTPException(status_code=400, detail="مسار تخزين غير صالح")
+            stored_path.write_bytes(img_raw)
+            dcur = db.execute(
+                """
+                INSERT INTO documents (
+                    owner_user_id, org_id, entity_type, entity_id,
+                    original_filename, stored_filename, mime_type, file_size, visibility, sha256_hex
+                )
+                VALUES (?, ?, 'order_request', NULL, ?, ?, ?, ?, 'admin_only', ?)
+                """,
+                (owner_id, client_org_id, img_orig, stored_name, img_ct if img_ct.startswith("image/") else f"image/{img_ext.lstrip('.').replace('jpg','jpeg')}", len(img_raw), hashlib.sha256(img_raw).hexdigest()),
+            )
+            attachment_doc_id = dcur.lastrowid
+
+        req_number = f"SRV-{datetime.now(timezone.utc).strftime('%y%m')}-{secrets.token_hex(2).upper()}"
+        specs = f"نوع القطعة: {ptype}\nالكمية: {quantity:g} قطعة\nميعاد التسليم المطلوب: {ddate}"
+        if clean_notes:
+            specs += f"\nملاحظات: {clean_notes}"
+
+        try:
+            cur = db.execute(
+                """
+                INSERT INTO service_requests (
+                    request_number, business_unit, client_user_id, client_org_id,
+                    contact_name, contact_email, contact_phone, company_name,
+                    governorate, title, specifications, quantity, unit,
+                    expected_timeline, status, attachment_doc_id, ab_variant,
+                    utm_source, utm_campaign, utm_content, visitor_id, idempotency_key
+                )
+                VALUES (?, 'manufacturing_ops', ?, ?, 'عميل طلب تصنيع', '', ?, '', 'مصر', ?, ?, ?, 'قطعة', ?, 'submitted', ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    req_number,
+                    client_user_id,
+                    client_org_id,
+                    norm_phone,
+                    f"طلب تصنيع: {ptype}"[:180],
+                    specs,
+                    quantity,
+                    ddate,
+                    attachment_doc_id,
+                    clean_variant,
+                    src,
+                    camp,
+                    cont,
+                    vid,
+                    idem,
+                ),
+            )
+        except Exception:
+            if stored_path and stored_path.is_file():
+                try:
+                    stored_path.unlink()
+                except OSError:
+                    pass
+            raise
+
+        req_id = cur.lastrowid
+        if attachment_doc_id:
+            db.execute("UPDATE documents SET entity_id = ? WHERE id = ?", (req_id, attachment_doc_id))
+
+        for adm in admins:
+            notify_user(
+                db,
+                adm["id"],
+                "service_request",
+                f"طلب تصنيع جديد ({req_number})",
+                f"{ptype} — الكمية: {quantity:g} — التسليم: {ddate}",
+                link_target="#admin4",
+            )
+
+        # Log non-PII analytics event & audit entry (never store WhatsApp number in analytics!)
+        db.execute(
+            "INSERT INTO analytics_events (user_id, event_name, entity_type, entity_id, meta_json) VALUES (?, 'form_submit', 'service_request', ?, ?)",
+            (
+                client_user_id,
+                req_id,
+                json.dumps({"variant": clean_variant, "utm_source": src, "utm_campaign": camp, "utm_content": cont, "visitor_id": vid}, ensure_ascii=False),
+            ),
+        )
+        log_audit(
+            db,
+            client_user_id,
+            client_org_id,
+            "ORDER_REQUEST_SUBMITTED",
+            "service_request",
+            req_id,
+            f"{req_number}:variant={clean_variant}:has_img={bool(attachment_doc_id)}",
+            request.client.host if request.client else "",
+        )
+
+    return {
+        "id": req_id,
+        "request_number": req_number,
+        "status": "submitted",
+        "variant": clean_variant,
+        "has_attachment": bool(attachment_doc_id),
+        "message": f"تم استلام طلب التصنيع بنجاح برقم ({req_number})، وسيتم مراجعته والتواصل معك عبر واتساب.",
+    }
+
+
+@router.post("/analytics/event", status_code=status.HTTP_201_CREATED)
+def record_public_analytics_event(payload: PublicAnalyticsEvent, request: Request):
+    vid = _sanitize_meta_str(payload.visitor_id)
+    src = _sanitize_meta_str(payload.utm_source)
+    camp = _sanitize_meta_str(payload.utm_campaign)
+    cont = _sanitize_meta_str(payload.utm_content)
+    dkey = _sanitize_meta_str(payload.dedupe_key)
+    meta = {
+        "variant": payload.variant,
+        "utm_source": src,
+        "utm_campaign": camp,
+        "utm_content": cont,
+        "visitor_id": vid,
+        "dedupe_key": dkey,
+    }
+    meta_json = json.dumps(meta, ensure_ascii=False)
+    with get_db() as db:
+        if vid and dkey:
+            dup = db.execute(
+                """
+                SELECT id FROM analytics_events
+                WHERE event_name = ? AND created_at >= datetime('now', '-10 minutes')
+                  AND meta_json LIKE ? AND meta_json LIKE ?
+                LIMIT 1
+                """,
+                (payload.event_name, f'%"visitor_id": "{vid}"%', f'%"dedupe_key": "{dkey}"%'),
+            ).fetchone()
+            if dup:
+                return {"ok": True, "deduped": True}
+        db.execute(
+            "INSERT INTO analytics_events (user_id, event_name, entity_type, entity_id, meta_json) VALUES (NULL, ?, 'conversion', NULL, ?)",
+            (payload.event_name, meta_json),
+        )
+    return {"ok": True, "deduped": False}
 
 
 @router.get("/directory")

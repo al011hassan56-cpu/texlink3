@@ -46,8 +46,13 @@ def list_service_requests(
 
     if user.get("platform_role") != "admin":
         oid = user.get("active_org_id") or -1
-        sql += " AND (client_user_id = ? OR client_org_id = ? OR LOWER(contact_email) = ?)"
-        params.extend([user["id"], oid, (user.get("email") or "").lower()])
+        u_email = (user.get("email") or "").strip().lower()
+        if u_email:
+            sql += " AND (client_user_id = ? OR client_org_id = ? OR LOWER(contact_email) = ?)"
+            params.extend([user["id"], oid, u_email])
+        else:
+            sql += " AND (client_user_id = ? OR client_org_id = ?)"
+            params.extend([user["id"], oid])
 
     if business_unit:
         sql += " AND business_unit = ?"
@@ -59,7 +64,15 @@ def list_service_requests(
     sql += " ORDER BY id DESC"
     with get_db() as db:
         rows = db.execute(sql, params).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        if d.get("attachment_doc_id") and user.get("platform_role") == "admin":
+            d["attachment_url"] = f"/api/documents/{d['attachment_doc_id']}/download"
+        else:
+            d["attachment_url"] = ""
+        out.append(d)
+    return out
 
 
 @router.get("/service-requests/{req_id}")
