@@ -159,7 +159,7 @@ class TestTexlinkProductionInfra(unittest.TestCase):
             translate_sqlite_to_pg('PRAGMA table_info("users")'),
         )
         self.assertIn(
-            "DEFAULT CURRENT_TIMESTAMP",
+            "DEFAULT (TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))",
             translate_sqlite_to_pg("created_at TEXT NOT NULL DEFAULT (datetime('now'))"),
         )
         # SAVEPOINT-safe INSERT on table without `id` column MUST NOT call conn.rollback()
@@ -318,8 +318,8 @@ class TestTexlinkProductionInfra(unittest.TestCase):
                 assert_safe_test_dsn("")
             with self.assertRaises(RuntimeError):
                 assert_safe_test_dsn("postgresql://u2:p2@ep-prod.neon.tech/neondb")
-            # Different host/branch allowed
-            assert_safe_test_dsn("postgresql://u:p@ep-test-branch.neon.tech/neondb")
+            # Different remote host/branch requires explicit confirm_remote=True
+            assert_safe_test_dsn("postgresql://u:p@ep-test-branch.neon.tech/neondb", confirm_remote=True)
         self.assertNotIn("secretpw", redact_secrets("failed on postgresql://admin:secretpw@host/db"))
 
         # Email deduplication prevents duplicate sends within TTL window

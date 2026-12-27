@@ -596,10 +596,18 @@ def _safe_migrate(conn: sqlite3.Connection) -> None:
 
 
 def init_db(db_path: str | None = None) -> None:
+    use_pg_lock = (db_path is None) and is_postgres_configured()
     conn = get_connection(db_path)
     try:
-        conn.executescript(SCHEMA_SQL)
-        _safe_migrate(conn)
-        conn.commit()
+        if use_pg_lock:
+            from app.pg_adapter import pg_advisory_lock
+            with pg_advisory_lock(conn):
+                conn.executescript(SCHEMA_SQL)
+                _safe_migrate(conn)
+                conn.commit()
+        else:
+            conn.executescript(SCHEMA_SQL)
+            _safe_migrate(conn)
+            conn.commit()
     finally:
         conn.close()

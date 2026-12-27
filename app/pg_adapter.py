@@ -17,6 +17,40 @@ logger = logging.getLogger("texlink.pg")
 _POOL = None
 
 
+PG_INIT_ADVISORY_LOCK_KEY = 4280194013  # Stable TEXLINK-specific int64 advisory lock key
+PG_UTC_NOW_TEXT = "TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')"
+
+
+class _PgAdvisoryLock:
+    """Session-level PostgreSQL advisory lock ensuring concurrent cold-start init_db() safety.
+    Always releases the lock in __exit__ even if initialization raises an exception.
+    """
+
+    def __init__(self, conn, lock_key: int = PG_INIT_ADVISORY_LOCK_KEY):
+        self._conn = conn
+        self._lock_key = int(lock_key)
+        self._acquired = False
+
+    def __enter__(self):
+        self._conn.execute("SELECT pg_advisory_lock(?)", (self._lock_key,))
+        self._acquired = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._acquired:
+            try:
+                self._conn.execute("SELECT pg_advisory_unlock(?)", (self._lock_key,))
+            except Exception:
+                logger.warning("Failed to explicitly release advisory lock %s (session close will release it)", self._lock_key)
+            finally:
+                self._acquired = False
+        return False
+
+
+def pg_advisory_lock(conn, lock_key: int = PG_INIT_ADVISORY_LOCK_KEY) -> _PgAdvisoryLock:
+    return _PgAdvisoryLock(conn, lock_key)
+
+
 class _HybridRow(dict):
     """Row behaving like sqlite3.Row: supports both row['col'] and row[index] access."""
 
@@ -219,13 +253,13 @@ def translate_sqlite_to_pg(sql: str) -> str:
         if translated_trg:
             return translated_trg
 
-    # SQLite datetime('now', '-N unit') -> PostgreSQL (CURRENT_TIMESTAMP - INTERVAL 'N unit')
+    # SQLite datetime('now', '-N unit') -> UTC YYYY-MM-DD HH24:MI:SS matching SQLite TEXT format
     def _dt_offset(match: re.Match) -> str:
         sign = match.group(1)
         num = match.group(2)
         unit = match.group(3)
         op = "-" if sign == "-" else "+"
-        return f"(CURRENT_TIMESTAMP {op} INTERVAL '{num} {unit}')"
+        return f"TO_CHAR((CURRENT_TIMESTAMP AT TIME ZONE 'UTC') {op} INTERVAL '{num} {unit}', 'YYYY-MM-DD HH24:MI:SS')"
 
     s = re.sub(
         r"datetime\(\s*'now'\s*,\s*'([+-]?)(\d+)\s+(day|days|hour|hours|minute|minutes|second|seconds)'\s*\)",
@@ -233,17 +267,17 @@ def translate_sqlite_to_pg(sql: str) -> str:
         s,
         flags=re.IGNORECASE,
     )
-    # Parameterized datetime('now', ?) -> (CURRENT_TIMESTAMP + (?)::interval)
+    # Parameterized datetime('now', ?) -> UTC formatted string offset
     s = re.sub(
         r"datetime\(\s*'now'\s*,\s*\?\s*\)",
-        "(CURRENT_TIMESTAMP + (?)::interval)",
+        "TO_CHAR((CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + (?)::interval, 'YYYY-MM-DD HH24:MI:SS')",
         s,
         flags=re.IGNORECASE,
     )
-    s = re.sub(r"DEFAULT\s+\(\s*datetime\(\s*'now'\s*\)\s*\)", "DEFAULT CURRENT_TIMESTAMP", s, flags=re.IGNORECASE)
-    s = re.sub(r"datetime\(\s*'now'\s*\)", "CURRENT_TIMESTAMP", s, flags=re.IGNORECASE)
-    s = re.sub(r"DEFAULT\s+\(\s*date\(\s*'now'\s*\)\s*\)", "DEFAULT CURRENT_DATE", s, flags=re.IGNORECASE)
-    s = re.sub(r"date\(\s*'now'\s*\)", "CURRENT_DATE", s, flags=re.IGNORECASE)
+    s = re.sub(r"DEFAULT\s+\(\s*datetime\(\s*'now'\s*\)\s*\)", f"DEFAULT ({PG_UTC_NOW_TEXT})", s, flags=re.IGNORECASE)
+    s = re.sub(r"datetime\(\s*'now'\s*\)", PG_UTC_NOW_TEXT, s, flags=re.IGNORECASE)
+    s = re.sub(r"DEFAULT\s+\(\s*date\(\s*'now'\s*\)\s*\)", "DEFAULT (TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD'))", s, flags=re.IGNORECASE)
+    s = re.sub(r"date\(\s*'now'\s*\)", "TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD')", s, flags=re.IGNORECASE)
 
     # INSERT OR IGNORE INTO -> INSERT INTO ... ON CONFLICT DO NOTHING
     is_insert_or_ignore = bool(re.match(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+", s, flags=re.IGNORECASE))
